@@ -85,7 +85,7 @@ Options:
 | `--reference` | `data/bgc_reference/mibig_5.0.parquet` | BGC reference table (see `build-reference`) |
 | `--links` | `data/library/bgc_links.csv` | BGC-links CSV/TSV (see below) |
 | `--pfam` | `data/pfam/Pfam-A.hmm` | Pfam file the reference was built with; checked against the reference's `.json` manifest |
-| `--top-n` | `5` | Per query, the closest MIBiG BGCs with spectra whose spectra go into `bgc_matches` |
+| `--top-n` | all | Per query, only take the spectra of the N closest MIBiG BGCs with spectra into `bgc_matches`. Without it, every MIBiG BGC below `--max-distance` with spectra is used |
 | `--max-distance` | `0.4` | Keep MIBiG BGCs with a BiG-SCAPE distance below this, in all output files. Just above BiG-SCAPE's family cutoff (`0.3`), so it also keeps clusters for the same compound from other species; `1.0` keeps every MIBiG BGC with a shared domain |
 | `--cores` | `1` | CPU cores for the domain search |
 | `--out-dir` | `./out` | Where to write the output files (below) |
@@ -95,7 +95,7 @@ Output files, each as `.csv` and `.parquet`:
 | file | one row per | columns |
 |---|---|---|
 | `bgc_similarities` | query and MIBiG BGC below `--max-distance`, closest first | `query_id, bgc_id, distance, jaccard, adjacency, dss, mibig_rank` |
-| `bgc_matches` | query, MIBiG BGC and linked spectrum, for the `--top-n` closest MIBiG BGCs with spectra | `query_id, bgc_id, distance, mibig_rank, spectrum_idx`, and `tanimoto` if the links file has it |
+| `bgc_matches` | query, MIBiG BGC and linked spectrum, for the MIBiG BGCs below `--max-distance` with spectra (only the `--top-n` closest if given) | `query_id, bgc_id, distance, mibig_rank, spectrum_idx`, and `tanimoto` if the links file has it |
 | `bgc_summary` | query (also printed in the terminal) | `query_id, closest_bgc, distance, mibig_rank, compound, n_bgcs, n_spectra` |
 
 `mibig_rank` is the rank among all MIBiG BGCs, so in `bgc_matches` rank 3 means two closer MIBiG BGCs have no spectra (they are still in `bgc_similarities`). In `bgc_summary`, `closest_bgc` is the closest MIBiG BGC with spectra, `compound` its compound (only if the links file has `bgc_compound`; "(+n)" for more), and `n_bgcs` / `n_spectra` count what went into `bgc_matches`.

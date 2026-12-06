@@ -74,7 +74,7 @@ class BgcSearchConfig(BaseModel):
     reference: Path = Path("data/bgc_reference/mibig_5.0.parquet")
     bgc_links: Path = Path("data/library/bgc_links.csv")
     pfam: Path = Path("data/pfam/Pfam-A.hmm")
-    top_n: int = 5                                   # closest MIBiG BGCs with spectra, per query
+    top_n: int | None = None                         # only the n closest MIBiG BGCs with spectra, per query; None = all below max_distance
     max_distance: float = 0.4                        # 1.0 = keep all with shared domains
     cores: int = 1
     out_dir: Path = Path("./out")
@@ -109,6 +109,13 @@ class BgcSearchConfig(BaseModel):
     def _exists(cls, v: Path) -> Path:
         if not v.exists():
             raise ValueError(f"file not found: {v}")
+        return v
+
+    @field_validator("top_n")
+    @classmethod
+    def _positive_top_n(cls, v: int | None) -> int | None:
+        if v is not None and v < 1:
+            raise ValueError("top_n must be at least 1 (leave it out to keep all)")
         return v
 
     @field_validator("max_distance")

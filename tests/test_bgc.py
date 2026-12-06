@@ -51,7 +51,7 @@ def test_bgc_search_returns_linked_spectra(pfam, tmp_path):
 
     cfg = BgcSearchConfig(
         query=[QUERY], reference=REFERENCE, bgc_links=FIXTURES / "bgc_links.csv",
-        pfam=pfam, top_n=2, out_dir=tmp_path,
+        pfam=pfam, out_dir=tmp_path,
     )
     with pytest.warns(UserWarning, match="linked BGCs are not in"):   # BGC0000005, BGC0003163, ...
         result = search_bgcs(cfg)
@@ -66,7 +66,7 @@ def test_bgc_search_returns_linked_spectra(pfam, tmp_path):
     assert (sims["distance"] - expected["distance"]).abs().max() < 1e-12
     assert sims["mibig_rank"].tolist() == list(range(1, len(sims) + 1))
 
-    # matches: the spectra of the top_n=2 closest BGCs with spectra
+    # matches: the spectra of every BGC below max_distance with spectra (no top_n)
     df = result.matches
     assert df.columns.tolist() == ["query_id", "bgc_id", "distance", "mibig_rank", "spectrum_idx", "tanimoto"]
     assert df["bgc_id"].tolist() == ["BGC0000664", "BGC0000649"]
@@ -78,6 +78,22 @@ def test_bgc_search_returns_linked_spectra(pfam, tmp_path):
     assert summary[["query_id", "closest_bgc", "n_bgcs", "n_spectra"]].values.tolist() == [
         ["NC_003888.3.region002", "BGC0000664", 2, 2]
     ]
+
+
+def test_top_n_keeps_only_the_closest_bgcs_with_spectra(pfam, tmp_path):
+    from mibigxfinder.config import BgcSearchConfig
+    from mibigxfinder.services import search_bgcs
+
+    cfg = BgcSearchConfig(
+        query=[QUERY], reference=REFERENCE, bgc_links=FIXTURES / "bgc_links.csv",
+        pfam=pfam, top_n=1, out_dir=tmp_path,
+    )
+    with pytest.warns(UserWarning, match="linked BGCs are not in"):
+        result = search_bgcs(cfg)
+
+    assert result.matches["bgc_id"].tolist() == ["BGC0000664"]
+    assert len(result.similarities) == 2          # top_n only limits bgc_matches
+    assert result.summary["n_bgcs"].tolist() == [1]
 
 
 def test_summary_has_one_row_per_query():
