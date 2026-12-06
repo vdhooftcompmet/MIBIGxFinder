@@ -66,7 +66,7 @@ def bgc(
     bgc_links: Path = typer.Option(Path("data/library/bgc_links.csv"), "--links", help="BGC links CSV/TSV (spectrum_idx,bgc_id,...)"),
     pfam: Path = typer.Option(Path("data/pfam/Pfam-A.hmm"), help="Pfam-A.hmm the reference was built with"),
     top_n: Optional[int] = typer.Option(None, help="Per query, only take the spectra of the N closest MIBiG BGCs with spectra (default: all below --max-distance)"),
-    max_distance: float = typer.Option(0.4, help="Keep MIBiG BGCs with a BiG-SCAPE distance below this (BiG-SCAPE families: 0.3; 1.0 = all with shared domains)"),
+    max_distance: float = typer.Option(0.3, help="Keep MIBiG BGCs with a BiG-SCAPE distance below this (default: BiG-SCAPE's default family cutoff; 1.0 = all with shared domains)"),
     cores: int = typer.Option(1, help="CPU cores for the domain search"),
     out_dir: Optional[Path] = typer.Option("./out", help="Output directory"),
 ):
