@@ -3,13 +3,16 @@
 
 from __future__ import annotations
 
+import json
+import warnings
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from mibigxfinder import chem, spectra
-from mibigxfinder.config import SpectraSearchConfig, StructureSearchConfig
+from mibigxfinder.config import BgcSearchConfig, SpectraSearchConfig, StructureSearchConfig
 
 
 # ---------------------------------------------------------------------------
@@ -135,6 +138,90 @@ def search_structures(cfg: StructureSearchConfig) -> pd.DataFrame:
             df = df.sort_values(["query_id", "best_tanimoto"], ascending=[True, False])
         _maybe_write(df, cfg.out_dir, name="structure_matches")
     return df
+
+
+# ---------------------------------------------------------------------------
+# BGC search
+# ---------------------------------------------------------------------------
+
+# columns of bgc_matches (tanimoto only if the links file has it)
+MATCH_COLUMNS = ["query_id", "bgc_id", "distance", "mibig_rank", "spectrum_idx", "tanimoto"]
+
+
+@dataclass
+class BgcSearchResult:
+    similarities: pd.DataFrame   # query x MIBiG BGC below max_distance: BiG-SCAPE scores, closest first
+    matches: pd.DataFrame        # query x MIBiG BGC x spectrum, for the top_n closest MIBiG BGCs with spectra
+    summary: pd.DataFrame        # one row per query
+
+
+def search_bgcs(cfg: BgcSearchConfig) -> BgcSearchResult:
+    """Rank MIBiG BGCs by BiG-SCAPE distance to each query region and collect the spectra of the closest.
+
+    ``similarities`` has every MIBiG BGC below ``max_distance``; ``matches`` one row per
+    (query, MIBiG BGC, linked spectrum) for the ``top_n`` closest MIBiG BGCs that have spectra.
+    ``mibig_rank`` is the rank among all MIBiG BGCs, so in ``matches`` a gap to 1 means closer
+    BGCs without spectra exist. Writes ``bgc_similarities``, ``bgc_matches`` and ``bgc_summary``
+    (.csv and .parquet) to ``out_dir``.
+    """
+    from mibigxfinder import bgc            # needs BiG-SCAPE, so only imported here
+
+    manifest = cfg.reference.with_suffix(".json")
+    if manifest.exists() and bgc.sha256(cfg.pfam) != json.loads(manifest.read_text())["pfam_sha256"]:
+        raise ValueError(
+            f"{cfg.pfam} is not the Pfam file {cfg.reference.name} was built with (see {manifest.name}); "
+            "queries and reference must use the same Pfam release"
+        )
+    references = pd.read_parquet(cfg.reference)
+    sep = "\t" if cfg.bgc_links.suffix.lower() == ".tsv" else ","
+    links = pd.read_csv(cfg.bgc_links, sep=sep)
+    missing = sorted(set(links["bgc_id"]) - set(references["bgc_id"]))
+    if missing:
+        warnings.warn(f"{len(missing)} linked BGCs are not in {cfg.reference.name} and can't be found, e.g. {missing[:3]}")
+
+    hits = bgc.score(bgc.annotate(cfg.query, cfg.pfam, cores=cfg.cores), references)
+    hits = hits.rename(columns={"reference_id": "bgc_id"})
+    hits["mibig_rank"] = hits.groupby("query_id").cumcount() + 1   # hits are sorted by distance
+    similarities = hits[hits["distance"] < cfg.max_distance].reset_index(drop=True)
+
+    linked = similarities[similarities["bgc_id"].isin(links["bgc_id"])].groupby("query_id").head(cfg.top_n)
+    full = linked[["query_id", "bgc_id", "distance", "mibig_rank"]].merge(links, on="bgc_id")
+    result = BgcSearchResult(
+        similarities=similarities,
+        matches=full[[c for c in MATCH_COLUMNS if c in full.columns]],
+        summary=summarize_bgc_matches(full, [f.stem for f in cfg.query]),   # full table has the compound names
+    )
+    _maybe_write(result.similarities, cfg.out_dir, name="bgc_similarities")
+    _maybe_write(result.matches, cfg.out_dir, name="bgc_matches")
+    _maybe_write(result.summary, cfg.out_dir, name="bgc_summary")
+    return result
+
+
+def summarize_bgc_matches(matches: pd.DataFrame, query_ids: list[str]) -> pd.DataFrame:
+    """One row per query: its closest MIBiG BGC with spectra and how many BGCs/spectra it got.
+
+    Queries without matches get a row too, with ``n_bgcs`` 0.
+    """
+    rows = []
+    for query_id in query_ids:
+        m = matches[matches["query_id"] == query_id].sort_values(["distance", "mibig_rank"], kind="stable")
+        row = {"query_id": query_id, "closest_bgc": None, "distance": float("nan"),
+               "mibig_rank": pd.NA, "compound": None, "n_bgcs": 0, "n_spectra": 0}
+        if len(m):
+            best = m.iloc[0]
+            row.update(closest_bgc=best["bgc_id"], distance=best["distance"], mibig_rank=best["mibig_rank"],
+                       n_bgcs=m["bgc_id"].nunique(),
+                       n_spectra=m["spectrum_idx"].nunique() if "spectrum_idx" in m else len(m))
+            if "bgc_compound" in m:
+                names = list(dict.fromkeys(m.loc[m["bgc_id"] == best["bgc_id"], "bgc_compound"].dropna()))
+                if names:
+                    row["compound"] = names[0] + (f" (+{len(names) - 1})" if len(names) > 1 else "")
+        rows.append(row)
+    summary = pd.DataFrame(rows)
+    summary["mibig_rank"] = summary["mibig_rank"].astype("Int64")
+    if summary["compound"].isna().all():
+        summary = summary.drop(columns="compound")      # links file without compound names
+    return summary
 
 
 # ---------------------------------------------------------------------------

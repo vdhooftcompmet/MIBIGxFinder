@@ -10,6 +10,21 @@ from pydantic import BaseModel, Field, field_validator
 
 _SPECTRA_EXTS = {".mgf", ".parquet"}
 
+# From a folder, only take region files, like bigscape's --include-gbk/--exclude-gbk defaults:
+# an antiSMASH output folder also holds the whole-genome .gbk, with all regions in one
+# record, which BiG-SCAPE can't read as a query.
+_INCLUDE_GBK = ("cluster", "region")
+_EXCLUDE_GBK = ("final",)
+
+
+def _region_files(folder: Path) -> list[Path]:
+    """Region .gbk files in a folder, chosen by file name as bigscape does."""
+    return sorted(
+        f for f in folder.glob("*.gbk")
+        if any(s in f.name for s in _INCLUDE_GBK) and not any(s in f.name for s in _EXCLUDE_GBK)
+    )
+
+
 class SpectraSearchConfig(BaseModel):
     query: Path
     bgc_links: Path  
@@ -51,6 +66,56 @@ class SpectraSearchConfig(BaseModel):
             raise ValueError(f"file not found: {v}")
         if v.suffix.lower() not in {".csv", ".tsv"}:
             raise ValueError(f"expected .csv or .tsv, got {v.suffix}")
+        return v
+
+
+class BgcSearchConfig(BaseModel):
+    query: list[Path]                                # region .gbk files and/or folders of them (e.g. antiSMASH output)
+    reference: Path = Path("data/bgc_reference/mibig_5.0.parquet")
+    bgc_links: Path = Path("data/library/bgc_links.csv")
+    pfam: Path = Path("data/pfam/Pfam-A.hmm")
+    top_n: int = 5                                   # closest MIBiG BGCs with spectra, per query
+    max_distance: float = 0.4                        # 1.0 = keep all with shared domains
+    cores: int = 1
+    out_dir: Path = Path("./out")
+
+    @field_validator("query")
+    @classmethod
+    def _gbk_files(cls, v: list[Path]) -> list[Path]:
+        files = []
+        for p in v:
+            if p.is_dir():
+                found = _region_files(p)
+                if not found:
+                    raise ValueError(
+                        f"no region .gbk files in {p}: files in a folder need 'region' or 'cluster' "
+                        "in their name (and not 'final'); pass other files one by one"
+                    )
+                files += found
+            elif p.is_file() and p.suffix.lower() == ".gbk":
+                files.append(p)
+            else:
+                raise ValueError(f"not a .gbk file or folder: {p}")
+        if not files:
+            raise ValueError("no .gbk files found")
+        stems = [f.stem for f in files]
+        dupes = sorted({s for s in stems if stems.count(s) > 1})
+        if dupes:
+            raise ValueError(f"query file names must be unique: {dupes}")
+        return files
+
+    @field_validator("reference", "bgc_links", "pfam")
+    @classmethod
+    def _exists(cls, v: Path) -> Path:
+        if not v.exists():
+            raise ValueError(f"file not found: {v}")
+        return v
+
+    @field_validator("max_distance")
+    @classmethod
+    def _distance_range(cls, v: float) -> float:
+        if not (0 < v <= 1):
+            raise ValueError("max_distance must be in (0, 1]")
         return v
 
 
