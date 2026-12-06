@@ -151,7 +151,7 @@ MATCH_COLUMNS = ["query_id", "bgc_id", "distance", "mibig_rank", "spectrum_idx",
 @dataclass
 class BgcSearchResult:
     similarities: pd.DataFrame   # query x MIBiG BGC below max_distance: BiG-SCAPE scores, closest first
-    matches: pd.DataFrame        # query x MIBiG BGC x spectrum, for the top_n closest MIBiG BGCs with spectra
+    matches: pd.DataFrame        # query x MIBiG BGC x spectrum, for MIBiG BGCs with spectra (top_n closest if set)
     summary: pd.DataFrame        # one row per query
 
 
@@ -159,7 +159,8 @@ def search_bgcs(cfg: BgcSearchConfig) -> BgcSearchResult:
     """Rank MIBiG BGCs by BiG-SCAPE distance to each query region and collect the spectra of the closest.
 
     ``similarities`` has every MIBiG BGC below ``max_distance``; ``matches`` one row per
-    (query, MIBiG BGC, linked spectrum) for the ``top_n`` closest MIBiG BGCs that have spectra.
+    (query, MIBiG BGC, linked spectrum) for those that have spectra, or only the ``top_n``
+    closest of them if ``top_n`` is set.
     ``mibig_rank`` is the rank among all MIBiG BGCs, so in ``matches`` a gap to 1 means closer
     BGCs without spectra exist. Writes ``bgc_similarities``, ``bgc_matches`` and ``bgc_summary``
     (.csv and .parquet) to ``out_dir``.
@@ -184,7 +185,9 @@ def search_bgcs(cfg: BgcSearchConfig) -> BgcSearchResult:
     hits["mibig_rank"] = hits.groupby("query_id").cumcount() + 1   # hits are sorted by distance
     similarities = hits[hits["distance"] < cfg.max_distance].reset_index(drop=True)
 
-    linked = similarities[similarities["bgc_id"].isin(links["bgc_id"])].groupby("query_id").head(cfg.top_n)
+    linked = similarities[similarities["bgc_id"].isin(links["bgc_id"])]
+    if cfg.top_n is not None:
+        linked = linked.groupby("query_id").head(cfg.top_n)
     full = linked[["query_id", "bgc_id", "distance", "mibig_rank"]].merge(links, on="bgc_id")
     result = BgcSearchResult(
         similarities=similarities,

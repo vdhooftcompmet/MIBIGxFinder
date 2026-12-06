@@ -6,12 +6,12 @@ from pydantic import ValidationError
 from mibigxfinder.config import BgcSearchConfig
 
 
-def _config(tmp_path, query):
+def _config(tmp_path, query, **kwargs):
     for name in ("reference.parquet", "links.tsv", "Pfam-A.hmm"):   # only checked to exist
         (tmp_path / name).touch()
     return BgcSearchConfig(
         query=query, reference=tmp_path / "reference.parquet",
-        bgc_links=tmp_path / "links.tsv", pfam=tmp_path / "Pfam-A.hmm",
+        bgc_links=tmp_path / "links.tsv", pfam=tmp_path / "Pfam-A.hmm", **kwargs,
     )
 
 
@@ -42,3 +42,13 @@ def test_folder_without_region_files_is_an_error(tmp_path):
     (genomes / "NC_1.gbk").touch()
     with pytest.raises(ValidationError, match="no region .gbk files"):
         _config(tmp_path, [genomes])
+
+
+def test_top_n_is_off_by_default_and_must_be_positive(tmp_path):
+    gbk = tmp_path / "my_bgc.gbk"
+    gbk.touch()
+    assert _config(tmp_path, [gbk]).top_n is None
+    with pytest.raises(ValidationError, match="top_n must be at least 1"):
+        _config(tmp_path, [gbk], top_n=0)
+    with pytest.raises(ValidationError, match="top_n must be at least 1"):
+        _config(tmp_path, [gbk], top_n=-1)
