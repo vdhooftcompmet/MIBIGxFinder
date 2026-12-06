@@ -85,8 +85,8 @@ Options:
 | `--reference` | `data/bgc_reference/mibig_5.0.parquet` | BGC reference table (see `build-reference`) |
 | `--links` | `data/library/bgc_links.csv` | BGC-links CSV/TSV (see below) |
 | `--pfam` | `data/pfam/Pfam-A.hmm` | Pfam file the reference was built with; checked against the reference's `.json` manifest |
+| `--max-distance` | `0.3` | Keep MIBiG BGCs with a BiG-SCAPE distance below this, in all output files. The default is BiG-SCAPE's default family cutoff (`--gcf-cutoffs`); `1.0` keeps every MIBiG BGC with a shared domain |
 | `--top-n` | all | Per query, only take the spectra of the N closest MIBiG BGCs with spectra into `bgc_matches`. Without it, every MIBiG BGC below `--max-distance` with spectra is used |
-| `--max-distance` | `0.4` | Keep MIBiG BGCs with a BiG-SCAPE distance below this, in all output files. Just above BiG-SCAPE's family cutoff (`0.3`), so it also keeps clusters for the same compound from other species; `1.0` keeps every MIBiG BGC with a shared domain |
 | `--cores` | `1` | CPU cores for the domain search |
 | `--out-dir` | `./out` | Where to write the output files (below) |
 

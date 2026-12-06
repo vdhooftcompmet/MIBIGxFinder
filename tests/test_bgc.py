@@ -56,7 +56,7 @@ def test_bgc_search_returns_linked_spectra(pfam, tmp_path):
     with pytest.warns(UserWarning, match="linked BGCs are not in"):   # BGC0000005, BGC0003163, ...
         result = search_bgcs(cfg)
 
-    # similarities: every reference BGC below max_distance (default 0.4), closest first, with
+    # similarities: every reference BGC below max_distance (default 0.3), closest first, with
     # BiG-SCAPE's own distances (the query is annotated live here)
     expected = pd.read_csv(BIGSCAPE, sep="\t")
     expected = expected[expected["distance"] < cfg.max_distance].reset_index(drop=True)
