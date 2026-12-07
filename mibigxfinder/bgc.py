@@ -13,7 +13,6 @@ built with the same Pfam release and BiG-SCAPE version.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import warnings
 from datetime import date
@@ -22,6 +21,8 @@ from pathlib import Path
 from typing import Iterable
 
 import pandas as pd
+
+from mibigxfinder.download import sha256
 
 # BiG-SCAPE calls warnings.filterwarnings("ignore") when its profiler module is imported,
 # which would silence warnings in the whole process; catch_warnings undoes that afterwards.
@@ -184,9 +185,3 @@ def build_reference(
     }
     out.with_suffix(".json").write_text(json.dumps(manifest, indent=2))
     return out
-
-
-def sha256(path: str | Path) -> str:
-    """Checksum of a file, e.g. to check that queries use the reference's Pfam release."""
-    with open(path, "rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
