@@ -1,6 +1,8 @@
 tests/podp_test/raw_json/*
+tests/podp_test/podp_out/*
 tests/podp_test/*.tsv
-
+tests/podp_test/*.mgf
+tests/fixtures/finder_out/*
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

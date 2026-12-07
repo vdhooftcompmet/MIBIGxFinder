@@ -14,8 +14,8 @@ import requests
 import shutil
 import zipfile
 
-from mibig_finder.config import StructureSearchConfig
-from mibig_finder.services import search_structures
+from mibigxfinder.config import StructureSearchConfig
+from mibigxfinder.services import search_structures
 
 import find_links
 
@@ -37,6 +37,9 @@ HERE = Path(__file__).resolve().parent
 fx = HERE 
 
 RAW_DIR = HERE / "raw_json"
+# Links table from the authors (copper tier = Tanimoto 0.5): spectrum compound <-> MIBiG BGC
+LINKS_TSV = HERE.parents[2] / "libraries" / "Data" / "mibig_casmi_tanimoto0.5.tsv"
+LIBRARY_MGF = HERE / "podp_library.mgf"   # built below from LINKS_TSV
 OUT_TSV = HERE / "mibig_smiles_links.tsv"
 
 # check if the file with the structures exists
@@ -93,9 +96,18 @@ with open(QUERY_TSV, "w", newline="") as f:
         writer.writerow([f"r{i}", r["SMILES"]])
 print(f"Wrote {len(rows)} SMILES to {QUERY_TSV}")
 
+# The structure search reads SMILES and BGC_MATCH from an MGF. The CASMI spectra files have
+# neither, so write one entry per (spectrum compound, BGC) pair of the links table.
+# The single peak is a placeholder: the structure search never looks at peaks.
+links = pd.read_csv(LINKS_TSV, sep="\t").drop_duplicates(["spectrum_smiles", "bgc_id"])
+with open(LIBRARY_MGF, "w") as f:
+    for r in links.itertuples():
+        f.write(f"BEGIN IONS\nSPECTRUM_ID={r.spectrum_idx}\nSMILES={r.spectrum_smiles}\n"
+                f"BGC_MATCH={r.bgc_id}\n100.0 1.0\nEND IONS\n\n")
+print(f"Wrote {len(links)} compound-BGC pairs from {LINKS_TSV.name} to {LIBRARY_MGF.name}")
+
 print("\n=== STRUCTURE SEARCH: on PODP data ===")
-df = search_structures(StructureSearchConfig(query=QUERY_TSV, database=fx/"<LIBRARY>.mgf", out_dir=out/"structure_csv"))
-# TODO: <LIBRARY>.mgf because I am not sure how to get the library yet
+df = search_structures(StructureSearchConfig(query=QUERY_TSV, database=LIBRARY_MGF, out_dir=out/"structure_csv"))
 
 # compare with the real BGCs
 # Join the Finder's bgc_match back to the PoDP MIBiG column through the query id (r0, r1, ...)
