@@ -60,22 +60,25 @@ def test_top_n_is_off_by_default_and_must_be_positive(tmp_path):
 
 
 @pytest.fixture
-def downloaded(tmp_path):
-    """A data folder as `mibigxfinder download` leaves it (files only touched)."""
+def downloaded(tmp_path, write_spectra):
+    """A data folder as `mibigxfinder download` leaves it (library files in format 1; the rest only touched)."""
     data = tmp_path / "data"
-    files = ["bgc_reference/mibig_4.0.parquet", "pfam/Pfam-A.hmm"] + [
-        f"library/casmi_{lib}{suffix}" for lib in ("golden", "copper") for suffix in (".parquet", "_links.tsv")
-    ]
-    for f in files:
+    for f in ("bgc_reference/mibig_4.0.parquet", "pfam/Pfam-A.hmm"):
         (data / f).parent.mkdir(parents=True, exist_ok=True)
         (data / f).touch()
+    (data / "library").mkdir()
+    for lib in ("golden", "copper"):
+        write_spectra(data / f"library/casmi_{lib}.parquet")
+        (data / f"library/casmi_{lib}_links.tsv").write_text("spectrum_idx\tbgc_id\tbgc_compound\n1\tBGC1\ta\n")
     (data / "manifest.json").write_text(json.dumps({
+        "format": 1, "release": "1", "mibig_version": "4.0", "pfam_release": "39.0",
         "bgc_reference": "bgc_reference/mibig_4.0.parquet",
         "pfam": "pfam/Pfam-A.hmm",
-        "library": {"libraries": {
+        "library": {"name": "MIBiG-Spectra-Lib", "release": "1", "mibig_version": "5.0rc1", "libraries": {
             lib: {"spectra": f"library/casmi_{lib}.parquet", "links": f"library/casmi_{lib}_links.tsv"}
             for lib in ("golden", "copper")
         }},
+        "files": {},
     }))
     return data
 
@@ -126,6 +129,19 @@ def test_without_downloaded_data_the_error_says_what_to_do(gbk, tmp_path):
 def test_unknown_library_lists_the_downloaded_ones(downloaded, gbk):
     with pytest.raises(ValidationError, match="no library 'silver'.*choose from: golden, copper"):
         BgcSearchConfig(query=[gbk], data_dir=downloaded, library="silver")
+
+
+def test_downloaded_data_in_a_newer_format_asks_for_an_update(downloaded, gbk):
+    manifest = json.loads((downloaded / "manifest.json").read_text())
+    (downloaded / "manifest.json").write_text(json.dumps({**manifest, "format": 2}))
+    with pytest.raises(ValidationError, match="data release format 2; .* reads format 1, so update mibigxfinder"):
+        BgcSearchConfig(query=[gbk], data_dir=downloaded)
+
+
+def test_downloaded_library_in_a_wrong_format_is_caught_before_searching(downloaded, gbk):
+    (downloaded / "library/casmi_golden_links.tsv").write_text("spectrum_idx\tbgc\n1\tBGC1\n")
+    with pytest.raises(ValidationError, match=r"casmi_golden_links.tsv: no column\(s\) \['bgc_id', 'bgc_compound'\]"):
+        BgcSearchConfig(query=[gbk], data_dir=downloaded)
 
 
 def test_data_is_kept_in_the_package_by_default():

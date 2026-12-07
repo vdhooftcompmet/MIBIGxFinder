@@ -60,7 +60,7 @@ def release(tmp_path):
         },
     }
     (out / "manifest.json").write_text(json.dumps({
-        "name": "MIBIGxFinder", "release": "1", "mibig_version": "4.0", "pfam_release": "39.0",
+        "name": "MIBIGxFinder", "format": 1, "release": "1", "mibig_version": "4.0", "pfam_release": "39.0",
         "bgc_reference": "bgc_reference/mibig_4.0.parquet", "pfam": "pfam/Pfam-A.hmm",
         "library": {
             "name": "MIBiG-Spectra-Lib", "release": "1", "doi": "10.5281/zenodo.123", "mibig_version": "5.0rc1",
@@ -177,6 +177,15 @@ def test_token_is_only_sent_to_zenodo():
     for url in ("https://example.org/x", "https://evilzenodo.org/x", "http://zenodo.org/x", "file:///tmp/x"):
         assert _request(url, "secret").get_header("Authorization") is None
     assert _request("https://zenodo.org/x").get_header("Authorization") is None   # no token given
+
+
+def test_release_in_a_newer_format_is_not_downloaded(release, tmp_path):
+    manifest = json.loads((release / "manifest.json").read_text())
+    (release / "manifest.json").write_text(json.dumps({**manifest, "format": 2}))
+    data = tmp_path / "data"
+    with pytest.raises(ValueError, match="data release format 2; .* reads format 1, so update mibigxfinder"):
+        download_data(data, release.as_uri())
+    assert not data.exists()                                # stopped before downloading anything
 
 
 def test_no_release_url_yet():
