@@ -7,23 +7,46 @@ conda env create -f environment.yml
 conda activate mibigxfinder
 ```
 
-### Pfam database
+### Download the data
 
-BGC search also needs the Pfam database. Download it into `data/pfam`:
+Download everything MIBIGxFinder needs: the spectral library (a copy of a [MIBiG-Spectra-Lib](https://github.com/vdhooftcompmet/MIBiG-Spectra-Lib) release), the MIBiG BGC reference and the Pfam release it was built with:
 
 ```bash
-mkdir -p data/pfam
-wget -P data/pfam https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz
-gunzip data/pfam/Pfam-A.hmm.gz
+mibigxfinder download
 ```
 
-The first BGC annotation presses the hmm profiles (`Pfam-A.hmm.h3*` files are written), so the folder must be writable.
+That's about 0.9 GB to download and about 8 GB on disk: the download unpacks Pfam and presses it for BGC search (`Pfam-A.hmm.h3*` files), which takes a few minutes.
+
+The data goes into a `data` folder inside the installed `mibigxfinder` package. To keep it somewhere else pass `--data-dir` to `download` and to the searches.
+
+Options:
+| flag | default | description |
+|---|---|---|
+| `--data-dir` | the package's `data` folder | Where to save the data |
+| `--url` | the release this version uses | Data release URL (no release is published yet, so this is required for now) |
+| `--token` | | Zenodo personal access token, to download an unpublished draft (see below) |
+
+
+Currently, the data is in a unpublished Zenodo draft can only be downloaded with a Zenodo personal access token and the draft's API address:
+
+```bash
+mibigxfinder download --url https://zenodo.org/api/records/24937741/draft/files --token <token>
+```
+
+The token is only sent to zenodo.org.
 
 ## Usage
 
 ### Spectra search
 
-Match query MS/MS spectra against the reference library and annotate hits with BGC IDs.
+Match query MS/MS spectra against the reference library and annotate hits with BGC IDs. With the downloaded data (see Install), only the query is needed:
+
+```bash
+mibigxfinder spectra my_spectra.mgf                     # golden library
+mibigxfinder spectra my_spectra.mgf --library copper
+```
+
+Or give your own library and its links, e.g. the test files:
 
 ```bash
 mibigxfinder spectra \
@@ -37,12 +60,14 @@ Positional arguments:
 | arg | description |
 |---|---|
 | `query` | Query spectra — `.mgf` or `.parquet` |
-| `database` | Reference library spectra — `.mgf` or `.parquet` |
-| `bgc_links` | CSV mapping `spectrum_idx,bgc_id` (one row per library-spectrum / BGC pair; same spectrum may appear multiple times) |
+| `database` | Reference library spectra — `.mgf` or `.parquet` (default: the downloaded library, see `--library`) |
+| `bgc_links` | CSV/TSV mapping `spectrum_idx,bgc_id,bgc_compound` (one row per library-spectrum / BGC pair; same spectrum may appear multiple times). Give it together with `database` |
 
 Options:
 | flag | default | description |
 |---|---|---|
+| `--library` | `golden` | Downloaded library to use without `database` and `bgc_links`: `golden` (spectra of MIBiG compounds) or `copper` (also similar compounds, Tanimoto ≥ 0.5) |
+| `--data-dir` | the package's `data` folder | Folder `mibigxfinder download` saved the data to |
 | `--similarity` | `modified_cosine` | `modified_cosine` or `cosine` |
 | `--tolerance` | `0.02` | Fragment peak tolerance (Da) |
 | `--top-n` | `2` | Top-N matches kept per query, before expansion |
@@ -59,7 +84,13 @@ mibigxfinder structure query_smiles.csv tests/fixtures/library_fake.mgf --out-di
 
 ### BGC search
 
-Compare query BGCs against MIBiG with BiG-SCAPE's distance and return the spectra linked to the closest MIBiG BGCs (needs the Pfam database, see Install).
+Compare query BGCs against MIBiG with BiG-SCAPE's distance and return the spectra linked to the closest MIBiG BGCs. With the downloaded data (see Install), only the query is needed:
+
+```bash
+mibigxfinder bgc antismash_output/ --cores 4
+```
+
+Or give the files, e.g. the test files:
 
 ```bash
 mibigxfinder bgc \
@@ -70,7 +101,7 @@ mibigxfinder bgc \
     --out-dir out/
 ```
 
-The test reference was built with `tests/fixtures/pfam_small.hmm`, which holds only the 21 Pfam families found in the test region, so the example runs in seconds. For real queries, leave out `--pfam` to use `data/pfam/Pfam-A.hmm`.
+The test reference was built with `tests/fixtures/pfam_small.hmm`, which holds only the 21 Pfam families found in the test region, so the example runs in seconds.
 
 Positional arguments:
 | arg | description |
@@ -82,9 +113,11 @@ From a folder, only `.gbk` files with `region` or `cluster` in the name (and not
 Options:
 | flag | default | description |
 |---|---|---|
-| `--reference` | `data/bgc_reference/mibig_5.0.parquet` | BGC reference table (see `build-reference`) |
-| `--links` | `data/library/bgc_links.csv` | BGC-links CSV/TSV (see below) |
-| `--pfam` | `data/pfam/Pfam-A.hmm` | Pfam file the reference was built with; checked against the reference's `.json` manifest |
+| `--reference` | the downloaded one | BGC reference table (see `build-reference`) |
+| `--links` | the downloaded library's | BGC-links CSV/TSV (see below) |
+| `--pfam` | the downloaded one | Pfam file the reference was built with; checked against the reference's `.json` manifest |
+| `--library` | `golden` | Downloaded library whose links to use without `--links`: `golden` or `copper` |
+| `--data-dir` | the package's `data` folder | Folder `mibigxfinder download` saved the data to |
 | `--max-distance` | `0.3` | Keep MIBiG BGCs with a BiG-SCAPE distance below this, in all output files. The default is BiG-SCAPE's default family cutoff (`--gcf-cutoffs`); `1.0` keeps every MIBiG BGC with a shared domain |
 | `--top-n` | all | Per query, only take the spectra of the N closest MIBiG BGCs with spectra into `bgc_matches`. Without it, every MIBiG BGC below `--max-distance` with spectra is used |
 | `--cores` | `1` | CPU cores for the domain search |
@@ -100,9 +133,21 @@ Output files, each as `.csv` and `.parquet`:
 
 `mibig_rank` is the rank among all MIBiG BGCs, so in `bgc_matches` rank 3 means two closer MIBiG BGCs have no spectra (they are still in `bgc_similarities`). In `bgc_summary`, `closest_bgc` is the closest MIBiG BGC with spectra, `compound` its compound (only if the links file has `bgc_compound`; "(+n)" for more), and `n_bgcs` / `n_spectra` count what went into `bgc_matches`.
 
+### Pfam database
+
+Only needed to build your own BGC reference (below). `mibigxfinder download` already includes the Pfam release the downloaded reference was built with (Pfam 39.0), and queries must be annotated with that same release. For your own reference any `Pfam-A.hmm` works, e.g. the current release:
+
+```bash
+mkdir -p data/pfam
+wget -P data/pfam https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz
+gunzip data/pfam/Pfam-A.hmm.gz
+```
+
+The first BGC annotation presses the hmm profiles (`Pfam-A.hmm.h3*` files are written), so the folder must be writable.
+
 ### Build the BGC reference
 
-Annotate all MIBiG BGCs with Pfam once; BGC search compares query BGCs against this table (needs the Pfam database, see Install).
+Not needed with the downloaded data, which includes the BGC reference. Annotate all MIBiG BGCs with Pfam once; BGC search compares query BGCs against this table (needs the Pfam database, see above).
 
 ```bash
 mibigxfinder build-reference --mibig-version 5.0 --cores 4
