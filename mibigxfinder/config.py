@@ -4,11 +4,30 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from mibigxfinder.download import DATA_DIR, DEFAULT_LIBRARY, data_files
 
 _SPECTRA_EXTS = {".mgf", ".parquet"}
+
+# config field -> its file in the downloaded data (see download.data_files)
+_DATA_FILES = {"database": "spectra", "bgc_links": "links", "reference": "reference", "pfam": "pfam"}
+
+
+def _fill_from_data(data: Any, fields: tuple[str, ...]) -> Any:
+    """Take the files in ``fields`` that aren't given from the downloaded data (``data_dir``, ``library``)."""
+    if not isinstance(data, dict):
+        return data
+    missing = [f for f in fields if data.get(f) is None]
+    if not missing:
+        return data
+    try:
+        files = data_files(data.get("data_dir") or DATA_DIR, data.get("library") or DEFAULT_LIBRARY)
+    except FileNotFoundError as e:
+        raise ValueError(f"{e}, or give {', '.join(missing)}") from e
+    return {**data, **{f: files[_DATA_FILES[f]] for f in missing}}
 
 # From a folder, only take region files, like bigscape's --include-gbk/--exclude-gbk defaults:
 # an antiSMASH output folder also holds the whole-genome .gbk, with all regions in one
@@ -27,14 +46,24 @@ def _region_files(folder: Path) -> list[Path]:
 
 class SpectraSearchConfig(BaseModel):
     query: Path
-    bgc_links: Path  
-    database: Path 
-    tolerance: float = 0.02                                                      
+    database: Path | None = None                     # library spectra; None = the downloaded library
+    bgc_links: Path | None = None                    # links of those spectra to MIBiG BGCs; given with database
+    data_dir: Path = DATA_DIR                        # from `mibigxfinder download`
+    library: str = DEFAULT_LIBRARY                   # downloaded library to use, e.g. golden or copper
+    tolerance: float = 0.02
     similarity: Literal["modified_cosine", "cosine_flash"] = "modified_cosine"
     top_n: int = 2
     sim_threshold: float = 0.7
     clean: bool = False
     out_dir: Path = Path("./out")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _library_from_data(cls, data: Any) -> Any:
+        # spectra and links must belong together: links of one library don't fit another's spectra
+        if isinstance(data, dict) and (data.get("database") is None) != (data.get("bgc_links") is None):
+            raise ValueError("give both the library spectra (database) and their bgc_links, or neither to use the downloaded library")
+        return _fill_from_data(data, ("database", "bgc_links"))
 
     @field_validator("query", "database")
     @classmethod
@@ -71,13 +100,20 @@ class SpectraSearchConfig(BaseModel):
 
 class BgcSearchConfig(BaseModel):
     query: list[Path]                                # region .gbk files and/or folders of them (e.g. antiSMASH output)
-    reference: Path = Path("data/bgc_reference/mibig_5.0.parquet")
-    bgc_links: Path = Path("data/library/bgc_links.csv")
-    pfam: Path = Path("data/pfam/Pfam-A.hmm")
+    reference: Path | None = None                    # BGC reference table; None = the downloaded one
+    bgc_links: Path | None = None                    # None = the links of the downloaded library
+    pfam: Path | None = None                         # Pfam-A.hmm the reference was built with; None = the downloaded one
+    data_dir: Path = DATA_DIR                        # from `mibigxfinder download`
+    library: str = DEFAULT_LIBRARY                   # downloaded library whose links to use
     top_n: int | None = None                         # only the n closest MIBiG BGCs with spectra, per query; None = all below max_distance
     max_distance: float = 0.3                        # BiG-SCAPE's default --gcf-cutoffs; 1.0 = keep all with shared domains
     cores: int = 1
     out_dir: Path = Path("./out")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _files_from_data(cls, data: Any) -> Any:
+        return _fill_from_data(data, ("reference", "bgc_links", "pfam"))
 
     @field_validator("query")
     @classmethod

@@ -45,6 +45,15 @@ def test_annotate_reproduces_query_table(pfam):
     pd.testing.assert_frame_equal(bgc.annotate([QUERY], pfam), pd.read_parquet(QUERY_TABLE))
 
 
+def test_annotate_reads_pfam_pressed_by_download(tmp_path):
+    from mibigxfinder.download import press_pfam
+
+    hmm = tmp_path / "Pfam-A.hmm"
+    shutil.copy(FIXTURES / "pfam_small.hmm", hmm)
+    press_pfam(hmm)
+    pd.testing.assert_frame_equal(bgc.annotate([QUERY], hmm), pd.read_parquet(QUERY_TABLE))
+
+
 def test_bgc_search_returns_linked_spectra(pfam, tmp_path):
     from mibigxfinder.config import BgcSearchConfig
     from mibigxfinder.services import search_bgcs

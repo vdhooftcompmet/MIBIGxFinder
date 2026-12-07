@@ -4,14 +4,32 @@ import typer
 from pathlib import Path
 from typing import Optional
 
+from mibigxfinder.download import DATA_DIR, DEFAULT_LIBRARY
+
 app = typer.Typer(help="MIBiG-Finder: match spectra and structures against a MIBiG-linked library.")
+
+
+def _config(config_cls, **kwargs):
+    """Build a search config; if the arguments don't fit, print why (without a traceback) and exit."""
+    from pydantic import ValidationError
+
+    try:
+        return config_cls(**kwargs)
+    except ValidationError as e:
+        for err in e.errors():
+            where = ".".join(str(part) for part in err["loc"])
+            msg = err["msg"].removeprefix("Value error, ")
+            typer.echo(f"error: {where + ': ' if where else ''}{msg}", err=True)
+        raise typer.Exit(1)
 
 
 @app.command()
 def spectra(
     query: Path = typer.Argument(..., help="Query MGF or Parquet file"),
-    database: Path = typer.Argument(..., help="Reference library MGF or Parquet file"),
-    bgc_links: Path = typer.Argument(..., help="BGC links CSV (spectrum_idx,bgc_id)"),
+    database: Optional[Path] = typer.Argument(None, help="Reference library MGF or Parquet file (default: the downloaded library, see --library)"),
+    bgc_links: Optional[Path] = typer.Argument(None, help="BGC links CSV/TSV (spectrum_idx,bgc_id,bgc_compound) of that library; give it with DATABASE"),
+    library: str = typer.Option(DEFAULT_LIBRARY, help="Downloaded library to use without DATABASE and BGC_LINKS: golden or copper"),
+    data_dir: Path = typer.Option(DATA_DIR, help="Folder `mibigxfinder download` saved the data to (default: the data folder inside the mibigxfinder package)"),
     similarity: str = typer.Option("modified_cosine", help="Similarity function: modified_cosine or cosine"),
     tolerance: float = typer.Option(0.02, help="Fragment peak tolerance (Da)"),
     top_n: int = typer.Option(2, help="Top-N matches per query"),
@@ -22,10 +40,13 @@ def spectra(
     from mibigxfinder.config import SpectraSearchConfig
     from mibigxfinder.services import search_spectra
 
-    cfg = SpectraSearchConfig(
+    cfg = _config(
+        SpectraSearchConfig,
         query=query,
         database=database,
-        bgc_links=bgc_links,          
+        bgc_links=bgc_links,
+        library=library,
+        data_dir=data_dir,
         similarity=similarity,
         tolerance=tolerance,
         top_n=top_n,
@@ -48,7 +69,8 @@ def structure(
     from mibigxfinder.config import StructureSearchConfig
     from mibigxfinder.services import search_structures
 
-    cfg = StructureSearchConfig(
+    cfg = _config(
+        StructureSearchConfig,
         query=query,
         database=database,
         fps=[f.strip() for f in fps.split(",")],
@@ -62,9 +84,11 @@ def structure(
 @app.command()
 def bgc(
     query: list[Path] = typer.Argument(..., help="Query antiSMASH region .gbk files, or folders of them such as an antiSMASH output folder"),
-    reference: Path = typer.Option(Path("data/bgc_reference/mibig_5.0.parquet"), help="BGC reference table (see build-reference)"),
-    bgc_links: Path = typer.Option(Path("data/library/bgc_links.csv"), "--links", help="BGC links CSV/TSV (spectrum_idx,bgc_id,...)"),
-    pfam: Path = typer.Option(Path("data/pfam/Pfam-A.hmm"), help="Pfam-A.hmm the reference was built with"),
+    reference: Optional[Path] = typer.Option(None, help="BGC reference table (default: the downloaded one; see build-reference)"),
+    bgc_links: Optional[Path] = typer.Option(None, "--links", help="BGC links CSV/TSV (spectrum_idx,bgc_id,...) (default: the downloaded library's, see --library)"),
+    pfam: Optional[Path] = typer.Option(None, help="Pfam-A.hmm the reference was built with (default: the downloaded one)"),
+    library: str = typer.Option(DEFAULT_LIBRARY, help="Downloaded library whose links to use without --links: golden or copper"),
+    data_dir: Path = typer.Option(DATA_DIR, help="Folder `mibigxfinder download` saved the data to (default: the data folder inside the mibigxfinder package)"),
     top_n: Optional[int] = typer.Option(None, help="Per query, only take the spectra of the N closest MIBiG BGCs with spectra (default: all below --max-distance)"),
     max_distance: float = typer.Option(0.3, help="Keep MIBiG BGCs with a BiG-SCAPE distance below this (default: BiG-SCAPE's default family cutoff; 1.0 = all with shared domains)"),
     cores: int = typer.Option(1, help="CPU cores for the domain search"),
@@ -74,11 +98,14 @@ def bgc(
     from mibigxfinder.config import BgcSearchConfig
     from mibigxfinder.services import search_bgcs
 
-    cfg = BgcSearchConfig(
+    cfg = _config(
+        BgcSearchConfig,
         query=query,
         reference=reference,
         bgc_links=bgc_links,
         pfam=pfam,
+        library=library,
+        data_dir=data_dir,
         top_n=top_n,
         max_distance=max_distance,
         cores=cores,
@@ -110,6 +137,31 @@ def build_reference(
 
     out = build(out_dir, pfam, mibig_version=mibig_version, gbk_dir=gbk_dir, cores=cores)
     typer.echo(f"wrote {out} and {out.with_suffix('.json').name}")
+
+
+@app.command()
+def download(
+    data_dir: Path = typer.Option(DATA_DIR, help="Where to save the data (default: the data folder inside the mibigxfinder package)"),
+    url: Optional[str] = typer.Option(None, help="Data release URL (default: the release this version of mibigxfinder uses)"),
+    token: Optional[str] = typer.Option(None, help="Zenodo personal access token, to download an unpublished draft (only sent to zenodo.org)"),
+):
+    """Download the spectral library, the MIBiG BGC reference and Pfam."""
+    from mibigxfinder.download import DATA_URL, download_data
+
+    try:
+        m = download_data(data_dir, url or DATA_URL, token=token)
+    except ValueError as e:      # no release URL, cut-off download, wrong checksum
+        typer.echo(f"error: {e}", err=True)
+        raise typer.Exit(1)
+    lib = m["library"]
+    source = f", doi:{lib['doi']}" if lib.get("doi") else ""
+    typer.echo(
+        f"\ndata release {m['release']} is in {data_dir}/:\n"
+        f"  spectral library: {lib['name']} release {lib['release']} (MIBiG {lib['mibig_version']}{source}), "
+        f"libraries: {', '.join(lib['libraries'])}\n"
+        f"  BGC reference: MIBiG {m['mibig_version']}\n"
+        f"  Pfam {m['pfam_release']}"
+    )
 
 
 if __name__ == "__main__":

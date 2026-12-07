@@ -1,9 +1,14 @@
-"""Which query files BGC search takes from its arguments (no BiG-SCAPE needed)."""
+"""Which files the searches take from their arguments and the downloaded data (no BiG-SCAPE needed)."""
+
+import json
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from mibigxfinder.config import BgcSearchConfig
+import mibigxfinder
+from mibigxfinder.config import BgcSearchConfig, SpectraSearchConfig
+from mibigxfinder.download import DATA_DIR
 
 
 def _config(tmp_path, query, **kwargs):
@@ -52,3 +57,78 @@ def test_top_n_is_off_by_default_and_must_be_positive(tmp_path):
         _config(tmp_path, [gbk], top_n=0)
     with pytest.raises(ValidationError, match="top_n must be at least 1"):
         _config(tmp_path, [gbk], top_n=-1)
+
+
+@pytest.fixture
+def downloaded(tmp_path):
+    """A data folder as `mibigxfinder download` leaves it (files only touched)."""
+    data = tmp_path / "data"
+    files = ["bgc_reference/mibig_4.0.parquet", "pfam/Pfam-A.hmm"] + [
+        f"library/casmi_{lib}{suffix}" for lib in ("golden", "copper") for suffix in (".parquet", "_links.tsv")
+    ]
+    for f in files:
+        (data / f).parent.mkdir(parents=True, exist_ok=True)
+        (data / f).touch()
+    (data / "manifest.json").write_text(json.dumps({
+        "bgc_reference": "bgc_reference/mibig_4.0.parquet",
+        "pfam": "pfam/Pfam-A.hmm",
+        "library": {"libraries": {
+            lib: {"spectra": f"library/casmi_{lib}.parquet", "links": f"library/casmi_{lib}_links.tsv"}
+            for lib in ("golden", "copper")
+        }},
+    }))
+    return data
+
+
+@pytest.fixture
+def gbk(tmp_path):
+    path = tmp_path / "my_bgc.gbk"
+    path.touch()
+    return path
+
+
+def test_bgc_search_files_default_to_the_downloaded_data(downloaded, gbk):
+    cfg = BgcSearchConfig(query=[gbk], data_dir=downloaded)
+    assert cfg.reference == downloaded / "bgc_reference/mibig_4.0.parquet"
+    assert cfg.pfam == downloaded / "pfam/Pfam-A.hmm"
+    assert cfg.bgc_links == downloaded / "library/casmi_golden_links.tsv"
+    assert BgcSearchConfig(query=[gbk], data_dir=downloaded, library="copper").bgc_links == (
+        downloaded / "library/casmi_copper_links.tsv"
+    )
+
+
+def test_given_files_win_over_the_downloaded_data(downloaded, gbk, tmp_path):
+    links = tmp_path / "my_links.csv"
+    links.touch()
+    cfg = BgcSearchConfig(query=[gbk], data_dir=downloaded, bgc_links=links)
+    assert cfg.bgc_links == links
+    assert cfg.reference == downloaded / "bgc_reference/mibig_4.0.parquet"
+
+
+def test_spectra_search_takes_spectra_and_links_of_one_library(downloaded, tmp_path):
+    query = tmp_path / "query.mgf"
+    query.touch()
+    cfg = SpectraSearchConfig(query=query, data_dir=downloaded, library="copper")
+    assert cfg.database == downloaded / "library/casmi_copper.parquet"
+    assert cfg.bgc_links == downloaded / "library/casmi_copper_links.tsv"
+
+    own = tmp_path / "own_library.mgf"
+    own.touch()
+    with pytest.raises(ValidationError, match="give both the library spectra"):
+        SpectraSearchConfig(query=query, database=own, data_dir=downloaded)
+
+
+def test_without_downloaded_data_the_error_says_what_to_do(gbk, tmp_path):
+    with pytest.raises(ValidationError, match=r"run `mibigxfinder download` first, or give reference, bgc_links, pfam"):
+        BgcSearchConfig(query=[gbk], data_dir=tmp_path / "empty")
+
+
+def test_unknown_library_lists_the_downloaded_ones(downloaded, gbk):
+    with pytest.raises(ValidationError, match="no library 'silver'.*choose from: golden, copper"):
+        BgcSearchConfig(query=[gbk], data_dir=downloaded, library="silver")
+
+
+def test_data_is_kept_in_the_package_by_default():
+    assert DATA_DIR == Path(mibigxfinder.__file__).resolve().parent / "data"
+    for config in (BgcSearchConfig, SpectraSearchConfig):
+        assert config.model_fields["data_dir"].default == DATA_DIR
