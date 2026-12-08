@@ -161,6 +161,9 @@ cython_debug/
 
 data/
 
+# data releases built with scripts/make_release.py
+release/
+
 # pressed Pfam files, e.g. from running the README example with tests/fixtures/pfam_small.hmm
 *.hmm.h3f
 *.hmm.h3i

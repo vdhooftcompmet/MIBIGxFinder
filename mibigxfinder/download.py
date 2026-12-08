@@ -23,6 +23,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
+from mibigxfinder.schemas import check_links, check_spectra, release_manifest
+
 DATA_URL = ""   # TODO: the published release, e.g. https://zenodo.org/records/<id>/files
 DATA_DIR = Path(__file__).resolve().parent / "data"   # in the installed package (with `pip install -e .`: the clone's mibigxfinder/data)
 DEFAULT_LIBRARY = "golden"
@@ -33,22 +35,30 @@ _PRESSED = (".h3f", ".h3i", ".h3m", ".h3p")   # what hmmpress writes; BiG-SCAPE 
 def data_files(data_dir: str | Path = DATA_DIR, library: str = DEFAULT_LIBRARY) -> dict[str, Path]:
     """Paths of the downloaded data: ``spectra`` and ``links`` of ``library``, ``reference`` and ``pfam``.
 
-    Read from the ``manifest.json`` that ``download_data`` saves in ``data_dir``.
+    Read from the ``manifest.json`` that ``download_data`` saves in ``data_dir``. Checks
+    that this version can read that release, and the format of the library's spectra
+    and links (headers only, so this is quick); raises FormatError if not.
     """
     data_dir = Path(data_dir)
     manifest = data_dir / "manifest.json"
     if not manifest.exists():
         raise FileNotFoundError(f"no downloaded data in {data_dir}/ (no manifest.json): run `mibigxfinder download` first")
-    m = json.loads(manifest.read_text())
-    libraries = m["library"]["libraries"]
+    m = release_manifest(json.loads(manifest.read_text()), source=str(manifest))
+    libraries = m.library.libraries
     if library not in libraries:
         raise ValueError(f"no library {library!r} in {data_dir}/; choose from: {', '.join(libraries)}")
-    return {
-        "spectra": data_dir / libraries[library]["spectra"],
-        "links": data_dir / libraries[library]["links"],
-        "reference": data_dir / m["bgc_reference"],
-        "pfam": data_dir / m["pfam"],
+    files = {
+        "spectra": data_dir / libraries[library].spectra,
+        "links": data_dir / libraries[library].links,
+        "reference": data_dir / m.bgc_reference,
+        "pfam": data_dir / m.pfam,
     }
+    missing = [str(p) for p in files.values() if not p.exists()]
+    if missing:
+        raise FileNotFoundError(f"missing in the downloaded data: {', '.join(missing)}; run `mibigxfinder download` again")
+    check_spectra(files["spectra"])
+    check_links(files["links"])
+    return files
 
 
 def download_data(data_dir: str | Path = DATA_DIR, url: str = DATA_URL, token: str | None = None) -> dict:
@@ -72,6 +82,7 @@ def download_data(data_dir: str | Path = DATA_DIR, url: str = DATA_URL, token: s
         raise ValueError(f"could not download {manifest_url}: {e}{hint}") from None
     except OSError as e:
         raise ValueError(f"could not download {manifest_url}: {e}") from None
+    release_manifest(manifest, source=manifest_url)   # a format this version reads, before downloading anything
 
     pfam = data_dir / manifest["pfam"]
     for path, entry in manifest["files"].items():
