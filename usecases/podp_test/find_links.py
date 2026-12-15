@@ -19,7 +19,7 @@ COLUMNS = [
 ]
 
 
-def extract_rows(json_path: Path) -> list[dict]:
+def extract_rows_bgc_smiles(json_path: Path) -> list[dict]:
     """Return one row per BGC_MS2_links entry that has a MIBiG number and SMILES."""
     with open(json_path) as f:
         data = json.load(f)
