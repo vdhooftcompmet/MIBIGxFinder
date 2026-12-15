@@ -73,26 +73,33 @@ def spectra(
 
 @app.command()
 def structure(
-    query: Path = typer.Argument(..., help="SMILES file (CSV with 'smiles' column, or one per line)"),
-    database: Path = typer.Argument(..., help="Reference library MGF file"),
-    fps: str = typer.Option("morgan", help="Fingerprints, comma-separated: morgan,map4,rdkit"),
-    threshold: float = typer.Option(0.7, help="Minimum Tanimoto similarity"),
+    query: Path = typer.Argument(..., help="Query structures: one SMILES per line, or a CSV/TSV with an ID and a SMILES column"),
+    compounds: Optional[Path] = typer.Option(None, help="MIBiG compound list to compare with (default: the downloaded one)"),
+    data_dir: Path = typer.Option(DATA_DIR, help="Folder `mibigxfinder download` saved the data to (default: the data folder inside the mibigxfinder package)"),
+    radius: int = typer.Option(2, help="Radius of the Morgan fingerprints (2, as the library's links)"),
+    threshold: float = typer.Option(0.7, help="Smallest Tanimoto similarity of a match; the same compound (InChIKey14) is always kept"),
+    top_n: Optional[int] = typer.Option(None, help="Only the N most similar MIBiG structures per query (default: all above --threshold)"),
     out_dir: Optional[Path] = typer.Option("./out", help="Output directory"),
 ):
-    """Match query structures against SMILES in the reference library."""
+    """Find MIBiG compounds with the same or a similar structure as the query structures."""
     from mibigxfinder.config import StructureSearchConfig
     from mibigxfinder.services import search_structures
 
     cfg = _config(
         StructureSearchConfig,
         query=query,
-        database=database,
-        fps=[f.strip() for f in fps.split(",")],
+        compounds=compounds,
+        data_dir=data_dir,
+        radius=radius,
         similarity_threshold=threshold,
+        top_n=top_n,
         out_dir=out_dir,
     )
     df = search_structures(cfg)
-    typer.echo(df.to_string(index=False))
+    if df.empty:
+        typer.echo(f"no MIBiG compound has the same structure or a Tanimoto of at least {threshold} to a query")
+    else:
+        typer.echo(df.to_string(index=False, float_format="{:.3f}".format))
 
 
 @app.command()

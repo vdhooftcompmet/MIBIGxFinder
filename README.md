@@ -79,9 +79,23 @@ Output columns, one row per query spectrum, matching library spectrum and MIBiG 
 
 ### Structure search
 
+Find MIBiG compounds with the same or a similar structure as your query structures. With the downloaded data, only the query is needed:
+
 ```bash
-mibigxfinder structure query_smiles.csv tests/fixtures/library_fake.mgf --out-dir out/
+mibigxfinder structure my_structures.tsv
+mibigxfinder structure my_structures.tsv --threshold 0.5 --top-n 5
 ```
+
+The query file has one SMILES per line, or is a CSV/TSV with an ID column and a `smiles` column.
+
+Options (all: `mibigxfinder structure --help`):
+| flag | default | description |
+|---|---|---|
+| `--threshold` | `0.7` | Smallest Tanimoto similarity of a match |
+| `--top-n` | all | Only the N best matches per query |
+| `--compounds` | the downloaded one | Your own MIBiG compound list |
+
+Output (`structure_matches.csv`), one row per query and MIBiG compound: `query_id, rank, bgc_id, bgc_compound, mibig_compound_id, same_inchikey14, tanimoto_morgan2_count`. `same_inchikey14` is True for the compound itself, which is always reported. Tautomers and stereoisomers count as the same structure.
 
 ### BGC search
 

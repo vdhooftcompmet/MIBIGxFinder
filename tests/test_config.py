@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 import mibigxfinder
-from mibigxfinder.config import BgcSearchConfig, SpectraSearchConfig
+from mibigxfinder.config import BgcSearchConfig, SpectraSearchConfig, StructureSearchConfig
 from mibigxfinder.download import DATA_DIR, data_files
 
 
@@ -201,7 +201,16 @@ def test_downloaded_compounds_in_a_wrong_format_are_caught_before_searching(down
         BgcSearchConfig(query=[gbk], data_dir=downloaded)
 
 
+def test_structure_search_compares_with_the_downloaded_compounds(downloaded, tmp_path):
+    query = tmp_path / "queries.smi"
+    query.write_text("CCO\n")
+    assert StructureSearchConfig(query=query, data_dir=downloaded).compounds == downloaded / COMPOUNDS
+    own = tmp_path / "my_compounds.tsv"
+    own.touch()
+    assert StructureSearchConfig(query=query, compounds=own, data_dir=tmp_path / "no_download").compounds == own
+
+
 def test_data_is_kept_in_the_package_by_default():
     assert DATA_DIR == Path(mibigxfinder.__file__).resolve().parent / "data"
-    for config in (BgcSearchConfig, SpectraSearchConfig):
+    for config in (BgcSearchConfig, SpectraSearchConfig, StructureSearchConfig):
         assert config.model_fields["data_dir"].default == DATA_DIR
