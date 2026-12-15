@@ -75,7 +75,7 @@ Options:
 | `--threshold` | `0.7` | Minimum similarity to keep |
 | `--out-dir` | `./out` | Where to write `spectra_matches.csv` / `.parquet` |
 
-Output columns: `feature_id, library_id, bgc_id, bgc_compound`, then `mibig_compound_id, same_inchikey14` and the Tanimoto column (e.g. `tanimoto_morgan2_count`) if the links have them, then `inchikey, spectral similarity, matched_peaks, rank`. `same_inchikey14` says whether the library spectrum is of the MIBiG compound itself or of a similar one. Rank is re-numbered after the BGC join, so a library hit with N BGCs produces N rows ranked 1..N for that query.
+Output columns, one row per query spectrum, matching library spectrum and MIBiG compound it is linked to: `feature_id, rank` (the query, and the rank of the library spectrum among its matches), `library_id, inchikey, spectral_similarity, matched_peaks` (the library spectrum and how well it matches), `bgc_id, bgc_compound`, then `mibig_compound_id, same_inchikey14` and the Tanimoto column (e.g. `tanimoto_morgan2_count`) if the links have them (where the library spectrum leads in MIBiG: `same_inchikey14` says whether it is of the MIBiG compound itself or of a similar one). A library spectrum linked to several MIBiG compounds gets a row for each with the same rank, the same compound first, then the most similar.
 
 ### Structure search
 
