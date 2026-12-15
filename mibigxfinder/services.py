@@ -92,53 +92,54 @@ def search_spectra(cfg: SpectraSearchConfig) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def search_structures(cfg: StructureSearchConfig) -> pd.DataFrame:
-    """Load query SMILES, score against reference library (SMILES pulled from MGF metadata)."""
-    queries = _read_smiles(cfg.query)                       # [(id, smiles), ...]
-    refs = _refs_from_mgf(cfg.database)                     # [(library_id, bgc_id, smiles), ...]
+    """MIBiG compounds with the same structure (InChIKey14) or a Tanimoto of at least the threshold, per query.
 
-    # precompute reference fingerprints per fp kind
-    ref_fps = {
-        kind: [(lib_id, bgc, chem.compute_fp(smi, kind)) for lib_id, bgc, smi in refs]
-        for kind in cfg.fps
-    }
+    Per query the same compound comes first, then the most similar; rows with the same
+    score share a rank. Writes ``structure_matches`` to ``out_dir``.
+    """
+    tanimoto = chem.tanimoto_column(cfg.radius)
+    queries = read_queries(cfg.query)
+    sep = "\t" if cfg.compounds.suffix.lower() == ".tsv" else ","
+    compounds = pd.read_csv(cfg.compounds, sep=sep, dtype=str, keep_default_na=False,
+                            usecols=["mibig_compound_id", "mibig_acc", "compound_name", "smiles", "inchikey"])
 
-    rows = []
-    for qid, qsmi in queries:
-        if qsmi.lower() == "smiles":
-            continue
-        qsmi_c = chem.canonical_smiles(qsmi)
-        if qsmi_c is None:
-            continue
-        qkey = chem.inchikey14(qsmi_c)
+    query_fps = chem.fingerprints(queries["smiles"], cfg.radius)
+    unreadable = queries.loc[~queries["smiles"].isin(list(query_fps)), "query_id"].tolist()
+    if unreadable:
+        warnings.warn(f"{len(unreadable)} queries have a SMILES RDKit can't read and are skipped: {unreadable[:5]}")
+    compound_fps = chem.fingerprints(compounds["smiles"], cfg.radius)
 
-        per_kind = {kind: chem.compute_fp(qsmi_c, kind) for kind in cfg.fps}
+    # the same compound: the same first InChIKey block, whatever the Tanimoto
+    query_keys = chem.inchikeys(query_fps)
+    same = (pd.DataFrame({"query_smiles": list(query_keys), "inchikey14": [k[:14] for k in query_keys.values()]})
+            .merge(compounds.loc[compounds["smiles"].isin(list(compound_fps)) & (compounds["inchikey"] != ""),
+                                 ["smiles", "inchikey"]]
+                   .assign(inchikey14=lambda df: df["inchikey"].str[:14])
+                   .rename(columns={"smiles": "reference_smiles"})[["reference_smiles", "inchikey14"]],
+                   on="inchikey14")
+            .drop_duplicates(["query_smiles", "reference_smiles"]))
+    same["tanimoto"] = [chem.count_tanimoto(query_fps[q], compound_fps[r])
+                        for q, r in zip(same["query_smiles"], same["reference_smiles"])]
+    similar = chem.tanimoto_pairs(query_fps, compound_fps, cfg.similarity_threshold)
+    pairs = (pd.concat([same[["query_smiles", "reference_smiles", "tanimoto"]].assign(same_inchikey14=True),
+                        similar.assign(same_inchikey14=False)])
+             .drop_duplicates(["query_smiles", "reference_smiles"]))   # keeps a pair of both as the same compound
 
-        for i, (lib_id, bgc, rsmi) in enumerate(refs):
-            sims = {}
-            for kind in cfg.fps:
-                q_fp = per_kind[kind]
-                r_fp = ref_fps[kind][i][2]
-                if q_fp is None or r_fp is None:
-                    continue
-                sims[kind] = chem.tanimoto(q_fp, r_fp)
-            if not sims:
-                continue
-            best = max(sims.values())
-            if best < cfg.similarity_threshold:
-                continue
-            rows.append({
-                "query_id": qid,
-                "query_inchikey14": qkey,
-                "library_id": lib_id,
-                "bgc_match": bgc,
-                "best_tanimoto": best,
-                **{f"tanimoto_{k}": v for k, v in sims.items()},
-            })
-
-        df = pd.DataFrame(rows)
-        if not df.empty:
-            df = df.sort_values(["query_id", "best_tanimoto"], ascending=[True, False])
-        _maybe_write(df, cfg.out_dir, name="structure_matches")
+    df = (queries.assign(_query=range(len(queries)))
+          .merge(pairs, left_on="smiles", right_on="query_smiles")
+          .merge(compounds.assign(_compound=range(len(compounds))), left_on="reference_smiles", right_on="smiles"))
+    df = df.sort_values(["_query", "same_inchikey14", "tanimoto", "_compound"], ascending=[True, False, False, True],
+                        kind="stable")
+    # rank: the different scores per query, so rows of equal score share it
+    new_score = ((df["_query"] != df["_query"].shift()) | (df["same_inchikey14"] != df["same_inchikey14"].shift())
+                 | (df["tanimoto"] != df["tanimoto"].shift()))
+    df["rank"] = new_score.astype(int).groupby(df["_query"]).cumsum()
+    if cfg.top_n is not None:
+        df = df[df["rank"] <= cfg.top_n]
+    df = df.rename(columns={"mibig_acc": "bgc_id", "compound_name": "bgc_compound", "tanimoto": tanimoto})
+    df = df[["query_id", "rank", "bgc_id", "bgc_compound", "mibig_compound_id", "same_inchikey14", tanimoto]]
+    df = df.reset_index(drop=True)
+    _maybe_write(df, cfg.out_dir, name="structure_matches")
     return df
 
 
@@ -259,30 +260,29 @@ def read_links(links: Path, compounds: Path | None = None) -> pd.DataFrame:
     return df[[c for c in ("spectrum_idx", "bgc_id", "bgc_compound") if c in df.columns] + info + tanimoto]
 # src/mibig_finder/services.py
 
-import pandas as pd
-def _read_smiles(path: Path) -> list[tuple[str, str]]:
-    with path.open() as f:
-        lines = [l.strip() for l in f if l.strip() and not l.startswith("#")]
-    if lines and lines[0].lower().startswith("smiles"):
-        lines = lines[1:]
-    if lines and ("," in lines[0] or "\t" in lines[0]):
-        sep = "," if "," in lines[0] else "\t"
-        rows = [l.split(sep) for l in lines]
-        if len(rows[0]) >= 2:
-            return [(r[0].strip(), r[1].strip()) for r in rows]
-    return [(smi, smi) for smi in lines]
+def read_queries(path: Path) -> pd.DataFrame:
+    """``query_id`` and ``smiles`` from one SMILES per line, or a CSV/TSV with an ID and a ``smiles`` column.
 
-def _refs_from_mgf(path: Path) -> list[tuple[str, str | None, str]]:
-    """Pull (library_id, bgc_id, smiles) from each reference spectrum's metadata."""
-    out = []
-    for s in spectra.load_spectra(path):
-        smi = s.metadata.get("smiles") 
-        if not smi:
-            continue
-        lib_id = s.metadata.get("spectrum_id") or s.metadata.get("title") or ""
-        bgc = s.metadata.get("bgc_match")
-        out.append((lib_id, bgc, smi))
-    return out
+    Without IDs, queries are numbered 1, 2, ...
+    """
+    lines = [line.strip() for line in path.read_text(encoding="utf-8-sig").splitlines()]
+    lines = [line for line in lines if line and not line.startswith("#")]
+    if not lines:
+        return pd.DataFrame({"query_id": pd.Series(dtype=str), "smiles": pd.Series(dtype=str)})
+    sep = "\t" if "\t" in lines[0] else "," if "," in lines[0] else None
+    rows = [[cell.strip() for cell in line.split(sep)] if sep else [line] for line in lines]
+    header = [cell.lower() for cell in rows[0]]
+    if "smiles" in header:
+        rows = rows[1:]
+        smiles_col = header.index("smiles")
+        id_col = next((i for i in range(len(header)) if i != smiles_col), None)
+    else:
+        smiles_col, id_col = (1, 0) if len(rows[0]) >= 2 else (0, None)
+    return pd.DataFrame({
+        "query_id": [r[id_col] for r in rows] if id_col is not None else [str(n) for n in range(1, len(rows) + 1)],
+        "smiles": [r[smiles_col] if len(r) > smiles_col else "" for r in rows],
+    })
+
 
 def _maybe_write(df: pd.DataFrame, out_dir: Path | None, name: str) -> None:
     if out_dir is None:
