@@ -1,5 +1,6 @@
 # │   ├── cli.py                 # Typer: spectra | structure | bgc | db
 """mibigxfinder/cli.py"""
+import warnings
 import typer
 from pathlib import Path
 from typing import Optional
@@ -7,6 +8,17 @@ from typing import Optional
 from mibigxfinder.download import DATA_DIR, DEFAULT_LIBRARY
 
 app = typer.Typer(help="MIBiG-Finder: match spectra and structures against a MIBiG-linked library.")
+
+
+def _show_warning(message, category, filename, lineno, file=None, line=None):
+    """Print a warning as one line, without the file, line number and source line Python adds."""
+    typer.echo(f"warning: {message}", err=True)
+
+
+@app.callback()
+def _main() -> None:
+    # for every command; code that calls the searches directly still gets Python warnings
+    warnings.showwarning = _show_warning
 
 
 def _config(config_cls, **kwargs):

@@ -117,6 +117,21 @@ def test_bgc_search_with_the_links_of_a_release(pfam, tmp_path):
     assert result.summary["compound"].tolist() == ["compound of BGC0000664"]
 
 
+def test_bgc_command_shows_warnings_as_one_line(pfam, tmp_path):
+    from typer.testing import CliRunner
+
+    from mibigxfinder.cli import app
+
+    result = CliRunner().invoke(app, [
+        "bgc", str(QUERY), "--reference", str(REFERENCE), "--links", str(FIXTURES / "bgc_links.csv"),
+        "--pfam", str(pfam), "--out-dir", str(tmp_path),
+    ])
+    assert result.exit_code == 0, result.output
+    assert result.stderr.startswith("warning: ")
+    assert "linked BGCs are not in bgc_reference_small.parquet" in result.stderr
+    assert "warnings.warn" not in result.stderr and "services.py" not in result.stderr
+
+
 def test_top_n_keeps_only_the_closest_bgcs_with_spectra(pfam, tmp_path):
     from mibigxfinder.config import BgcSearchConfig
     from mibigxfinder.services import search_bgcs
