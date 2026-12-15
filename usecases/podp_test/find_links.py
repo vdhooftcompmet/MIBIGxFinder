@@ -14,6 +14,7 @@ COLUMNS = [
     "match_type",
     "SMILES",
     "IUPAC",
+    "MS2_URL",
     "MS2_scan",
     "link",
 ]
@@ -47,6 +48,7 @@ def extract_rows_bgc_smiles(json_path: Path) -> list[dict]:
             "match_type": match_type,
             "SMILES": smiles,
             "IUPAC": entry.get("IUPAC", ""),
+            "MS2_URL": entry.get("MS2_URL", ""),
             "MS2_scan": entry.get("MS2_scan", ""),
             "link": entry.get("link", ""),
         })
