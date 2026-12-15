@@ -89,6 +89,34 @@ def test_bgc_search_returns_linked_spectra(pfam, tmp_path):
     ]
 
 
+def test_bgc_search_with_the_links_of_a_release(pfam, tmp_path):
+    """Links to MIBiG compounds (MIBiG-Spectra-Lib format 2) get their BGC and name from the compound list."""
+    from mibigxfinder.config import BgcSearchConfig
+    from mibigxfinder.services import search_bgcs
+
+    old = pd.read_csv(FIXTURES / "bgc_links.csv")
+    links, compounds = tmp_path / "links.tsv", tmp_path / "compounds.tsv"
+    pd.DataFrame({
+        "spectrum_idx": old["spectrum_idx"], "mibig_compound_id": old["bgc_id"] + "_1",
+        "same_inchikey14": old["tanimoto"] == 1.0, "tanimoto_morgan2_count": old["tanimoto"],
+    }).to_csv(links, sep="\t", index=False)
+    pd.DataFrame({
+        "mibig_acc": old["bgc_id"], "mibig_compound_id": old["bgc_id"] + "_1",
+        "compound_name": "compound of " + old["bgc_id"], "smiles": "C", "inchikey": "VNWKTOKETHGBQD-UHFFFAOYSA-N",
+    }).drop_duplicates("mibig_compound_id").to_csv(compounds, sep="\t", index=False)
+
+    cfg = BgcSearchConfig(query=[QUERY], reference=REFERENCE, bgc_links=links, compounds=compounds,
+                          pfam=pfam, out_dir=tmp_path)
+    with pytest.warns(UserWarning, match="linked BGCs are not in"):
+        result = search_bgcs(cfg)
+    assert result.matches.columns.tolist() == [
+        "query_id", "bgc_id", "distance", "mibig_rank", "spectrum_idx",
+        "mibig_compound_id", "same_inchikey14", "tanimoto_morgan2_count",
+    ]
+    assert result.matches["bgc_id"].tolist() == ["BGC0000664", "BGC0000649"]
+    assert result.summary["compound"].tolist() == ["compound of BGC0000664"]
+
+
 def test_top_n_keeps_only_the_closest_bgcs_with_spectra(pfam, tmp_path):
     from mibigxfinder.config import BgcSearchConfig
     from mibigxfinder.services import search_bgcs

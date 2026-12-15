@@ -13,7 +13,7 @@ from mibigxfinder.download import DATA_DIR, DEFAULT_LIBRARY, data_files
 _SPECTRA_EXTS = {".mgf", ".parquet"}
 
 # config field -> its file in the downloaded data (see download.data_files)
-_DATA_FILES = {"database": "spectra", "bgc_links": "links", "reference": "reference", "pfam": "pfam"}
+_DATA_FILES = {"database": "spectra", "bgc_links": "links", "compounds": "compounds", "reference": "reference", "pfam": "pfam"}
 
 
 def _fill_from_data(data: Any, fields: tuple[str, ...]) -> Any:
@@ -28,6 +28,20 @@ def _fill_from_data(data: Any, fields: tuple[str, ...]) -> Any:
     except FileNotFoundError as e:
         raise ValueError(f"{e}, or give {', '.join(missing)}") from e
     return {**data, **{f: files[_DATA_FILES[f]] for f in missing}}
+
+
+def _fill_compounds(data: Any) -> Any:
+    """Take the MIBiG compound list from the downloaded data, unless it is given or the links
+    name their BGCs themselves (a ``bgc_id`` column), so they need no compound list."""
+    if not isinstance(data, dict) or data.get("compounds") is not None:
+        return data
+    links = data.get("bgc_links")
+    if links is not None and Path(links).is_file():
+        sep = "\t" if Path(links).suffix.lower() == ".tsv" else ","
+        with open(links) as f:
+            if "bgc_id" in f.readline().rstrip("\n").split(sep):
+                return data
+    return _fill_from_data(data, ("compounds",))
 
 # From a folder, only take region files, like bigscape's --include-gbk/--exclude-gbk defaults:
 # an antiSMASH output folder also holds the whole-genome .gbk, with all regions in one
@@ -47,7 +61,8 @@ def _region_files(folder: Path) -> list[Path]:
 class SpectraSearchConfig(BaseModel):
     query: Path
     database: Path | None = None                     # library spectra; None = the downloaded library
-    bgc_links: Path | None = None                    # links of those spectra to MIBiG BGCs; given with database
+    bgc_links: Path | None = None                    # links of those spectra to MIBiG compounds; given with database
+    compounds: Path | None = None                    # MIBiG compound list of the links' mibig_compound_id; None = the downloaded one
     data_dir: Path = DATA_DIR                        # from `mibigxfinder download`
     library: str = DEFAULT_LIBRARY                   # downloaded library to use, e.g. golden or copper
     tolerance: float = 0.02
@@ -63,7 +78,7 @@ class SpectraSearchConfig(BaseModel):
         # spectra and links must belong together: links of one library don't fit another's spectra
         if isinstance(data, dict) and (data.get("database") is None) != (data.get("bgc_links") is None):
             raise ValueError("give both the library spectra (database) and their bgc_links, or neither to use the downloaded library")
-        return _fill_from_data(data, ("database", "bgc_links"))
+        return _fill_compounds(_fill_from_data(data, ("database", "bgc_links")))
 
     @field_validator("query", "database")
     @classmethod
@@ -88,9 +103,11 @@ class SpectraSearchConfig(BaseModel):
             raise ValueError("sim_threshold must be in [0, 1]")
         return v
 
-    @field_validator("bgc_links")
+    @field_validator("bgc_links", "compounds")
     @classmethod
-    def _file_ok(cls, v: Path) -> Path:
+    def _file_ok(cls, v: Path | None) -> Path | None:
+        if v is None:                                # links with their own bgc_id need no compound list
+            return v
         if not v.exists():
             raise ValueError(f"file not found: {v}")
         if v.suffix.lower() not in {".csv", ".tsv"}:
@@ -102,6 +119,7 @@ class BgcSearchConfig(BaseModel):
     query: list[Path]                                # region .gbk files and/or folders of them (e.g. antiSMASH output)
     reference: Path | None = None                    # BGC reference table; None = the downloaded one
     bgc_links: Path | None = None                    # None = the links of the downloaded library
+    compounds: Path | None = None                    # MIBiG compound list of the links' mibig_compound_id; None = the downloaded one
     pfam: Path | None = None                         # Pfam-A.hmm the reference was built with; None = the downloaded one
     data_dir: Path = DATA_DIR                        # from `mibigxfinder download`
     library: str = DEFAULT_LIBRARY                   # downloaded library whose links to use
@@ -113,7 +131,7 @@ class BgcSearchConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _files_from_data(cls, data: Any) -> Any:
-        return _fill_from_data(data, ("reference", "bgc_links", "pfam"))
+        return _fill_compounds(_fill_from_data(data, ("reference", "bgc_links", "pfam")))
 
     @field_validator("query")
     @classmethod
@@ -140,10 +158,10 @@ class BgcSearchConfig(BaseModel):
             raise ValueError(f"query file names must be unique: {dupes}")
         return files
 
-    @field_validator("reference", "bgc_links", "pfam")
+    @field_validator("reference", "bgc_links", "compounds", "pfam")
     @classmethod
-    def _exists(cls, v: Path) -> Path:
-        if not v.exists():
+    def _exists(cls, v: Path | None) -> Path | None:
+        if v is not None and not v.exists():
             raise ValueError(f"file not found: {v}")
         return v
 
