@@ -57,9 +57,9 @@ def search_spectra(cfg: SpectraSearchConfig) -> pd.DataFrame:
                 "feature_id": q_id,
                 "library_id": ref.metadata.get("spectrum_id") or ref.metadata.get("spectrum_idx"),
                 "inchikey": ref.metadata.get("inchikey"),
-                "spectral similarity": score_val,
+                "spectral_similarity": score_val,
                 "matched_peaks": int(match_arr[ref_idx, i]),
-                "rank": kept,
+                "rank": kept,                       # of this library spectrum among the query's matches
             })
             if kept >= cfg.top_n:
                 break
@@ -76,10 +76,13 @@ def search_spectra(cfg: SpectraSearchConfig) -> pd.DataFrame:
         how="left",
     ).drop(columns=["spectrum_idx"])
 
-    df = df.sort_values(["feature_id", "spectral similarity"], ascending=[True, False])
-    df["rank"] = df.groupby("feature_id").cumcount() + 1
+    # a library spectrum linked to several MIBiG compounds gets a row for each, with the same rank:
+    # the same compound first, then the most similar
     link_columns = [c for c in links.columns if c != "spectrum_idx"]   # bgc_id, bgc_compound (if known), how it's linked
-    df = df[["feature_id", "library_id", *link_columns, "inchikey", "spectral similarity", "matched_peaks", "rank"]]
+    then_by = [c for c in link_columns if c == "same_inchikey14" or c.startswith("tanimoto")]
+    df = df.sort_values(["feature_id", "rank", *then_by], ascending=[True, True] + [False] * len(then_by), kind="stable")
+    # the query, the library spectrum it matches, and where that spectrum leads in MIBiG
+    df = df[["feature_id", "rank", "library_id", "inchikey", "spectral_similarity", "matched_peaks", *link_columns]]
     _maybe_write(df, cfg.out_dir, name="spectra_matches")
     return df
 

@@ -66,9 +66,17 @@ def test_spectra_search_with_the_links_of_a_release(release_links, tmp_path):
     )
     df = search_spectra(cfg)
     assert df.columns.tolist() == [
-        "feature_id", "library_id", "bgc_id", "bgc_compound", "mibig_compound_id", "same_inchikey14",
-        "tanimoto_morgan2_count", "inchikey", "spectral similarity", "matched_peaks", "rank",
+        "feature_id", "rank", "library_id", "inchikey", "spectral_similarity", "matched_peaks",
+        "bgc_id", "bgc_compound", "mibig_compound_id", "same_inchikey14", "tanimoto_morgan2_count",
     ]
+    # rank is that of the library spectrum: all its BGC rows share it, the same compound first, then the most similar
+    for _, query in df.groupby("feature_id"):
+        assert query["rank"].is_monotonic_increasing
+        assert (query.groupby("rank")["library_id"].nunique() == 1).all()
+        assert (query.groupby("rank")["spectral_similarity"].nunique() == 1).all()
+    multi = df[df["library_id"] == "CCMSLIB00000079359"]                 # linked to BGC0000010 (0.7) and BGC0003163 (0.5)
+    assert multi["rank"].nunique() == 1
+    assert multi["tanimoto_morgan2_count"].tolist() == sorted(multi["tanimoto_morgan2_count"], reverse=True)
     hit = df[df["library_id"] == "CCMSLIB00000079359"].iloc[0]   # a copper link: a similar compound
     assert (hit["bgc_id"], hit["bgc_compound"], hit["same_inchikey14"], hit["tanimoto_morgan2_count"]) == (
         "BGC0000010", "compound of BGC0000010", False, 0.7
