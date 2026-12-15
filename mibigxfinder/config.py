@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from mibigxfinder.download import DATA_DIR, DEFAULT_LIBRARY, data_files
 
@@ -181,11 +181,18 @@ class BgcSearchConfig(BaseModel):
 
 
 class StructureSearchConfig(BaseModel):
-    query: Path
-    database: Path                                   # local MGF (SMILES pulled from spectrum metadata)
-    fps: list[Literal["morgan", "map4", "rdkit"]] = Field(default_factory=lambda: ["morgan"])
-    similarity_threshold: float = 0.7
-    out_dir: Path = Path("./out")
+    query: Path                                      # query structures, see services.read_queries
+    compounds: Path | None = None                    # MIBiG compound list to compare with; None = the downloaded one
+    data_dir: Path = DATA_DIR                        # from `mibigxfinder download`
+    radius: int = 2                                  # of the Morgan fingerprints; 2 as in the library's links
+    similarity_threshold: float = 0.7                # smallest Tanimoto of a match; the same compound is always kept
+    top_n: int | None = None                         # only the n most similar MIBiG structures per query; None = all
+    out_dir: Path | None = Path("./out")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _compounds_from_data(cls, data: Any) -> Any:
+        return _fill_from_data(data, ("compounds",))
 
     @field_validator("query")
     @classmethod
@@ -196,18 +203,32 @@ class StructureSearchConfig(BaseModel):
             raise ValueError(f"expected .tsv/.csv/.smi/.txt, got {v.suffix}")
         return v
 
-    @field_validator("database")
+    @field_validator("compounds")
     @classmethod
-    def _db_ok(cls, v: Path) -> Path:
+    def _compounds_ok(cls, v: Path) -> Path:
         if not v.exists():
             raise ValueError(f"file not found: {v}")
-        if v.suffix.lower() != ".mgf":
-            raise ValueError(f"expected .mgf, got {v.suffix}")
+        if v.suffix.lower() not in {".csv", ".tsv"}:
+            raise ValueError(f"expected .csv or .tsv, got {v.suffix}")
+        return v
+
+    @field_validator("radius")
+    @classmethod
+    def _radius_ok(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("radius can't be negative")
         return v
 
     @field_validator("similarity_threshold")
     @classmethod
     def _threshold_range(cls, v: float) -> float:
-        if not (0 <= v <= 1):
-            raise ValueError("similarity_threshold must be in [0, 1]")
+        if not (0 < v <= 1):
+            raise ValueError("similarity_threshold must be in (0, 1]")
+        return v
+
+    @field_validator("top_n")
+    @classmethod
+    def _positive_top_n(cls, v: int | None) -> int | None:
+        if v is not None and v < 1:
+            raise ValueError("top_n must be at least 1 (leave it out to keep all)")
         return v
