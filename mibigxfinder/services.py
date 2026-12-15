@@ -66,8 +66,7 @@ def search_spectra(cfg: SpectraSearchConfig) -> pd.DataFrame:
 
     df = pd.DataFrame(rows)
 
-    sep = "\t" if cfg.bgc_links.suffix.lower() == ".tsv" else ","
-    links = pd.read_csv(cfg.bgc_links, sep=sep)[["spectrum_idx", "bgc_id", "bgc_compound"]]
+    links = read_links(cfg.bgc_links, cfg.compounds)
     links["spectrum_idx"] = links["spectrum_idx"].astype(str)
     df["library_id"] = df["library_id"].astype(str)
 
@@ -79,8 +78,8 @@ def search_spectra(cfg: SpectraSearchConfig) -> pd.DataFrame:
 
     df = df.sort_values(["feature_id", "spectral similarity"], ascending=[True, False])
     df["rank"] = df.groupby("feature_id").cumcount() + 1
-    df = df[["feature_id", "library_id", "bgc_id", "bgc_compound",
-            "inchikey", "spectral similarity", "matched_peaks", "rank"]]    
+    link_columns = [c for c in links.columns if c != "spectrum_idx"]   # bgc_id, bgc_compound (if known), how it's linked
+    df = df[["feature_id", "library_id", *link_columns, "inchikey", "spectral similarity", "matched_peaks", "rank"]]
     _maybe_write(df, cfg.out_dir, name="spectra_matches")
     return df
 
@@ -144,8 +143,9 @@ def search_structures(cfg: StructureSearchConfig) -> pd.DataFrame:
 # BGC search
 # ---------------------------------------------------------------------------
 
-# columns of bgc_matches (tanimoto only if the links file has it)
-MATCH_COLUMNS = ["query_id", "bgc_id", "distance", "mibig_rank", "spectrum_idx", "tanimoto"]
+# columns of bgc_matches, then those of the links file that say how the spectrum is linked
+# (see read_links: mibig_compound_id, same_inchikey14 and the Tanimoto, if the links have them)
+MATCH_COLUMNS = ["query_id", "bgc_id", "distance", "mibig_rank", "spectrum_idx"]
 
 
 @dataclass
@@ -174,8 +174,7 @@ def search_bgcs(cfg: BgcSearchConfig) -> BgcSearchResult:
             "queries and reference must use the same Pfam release"
         )
     references = pd.read_parquet(cfg.reference)
-    sep = "\t" if cfg.bgc_links.suffix.lower() == ".tsv" else ","
-    links = pd.read_csv(cfg.bgc_links, sep=sep)
+    links = read_links(cfg.bgc_links, cfg.compounds)
     missing = sorted(set(links["bgc_id"]) - set(references["bgc_id"]))
     if missing:
         warnings.warn(f"{len(missing)} linked BGCs are not in {cfg.reference.name} and can't be found, e.g. {missing[:3]}")
@@ -191,7 +190,7 @@ def search_bgcs(cfg: BgcSearchConfig) -> BgcSearchResult:
     full = linked[["query_id", "bgc_id", "distance", "mibig_rank"]].merge(links, on="bgc_id")
     result = BgcSearchResult(
         similarities=similarities,
-        matches=full[[c for c in MATCH_COLUMNS if c in full.columns]],
+        matches=full[MATCH_COLUMNS + [c for c in links.columns if c not in (*MATCH_COLUMNS, "bgc_compound")]],
         summary=summarize_bgc_matches(full, [f.stem for f in cfg.query]),   # full table has the compound names
     )
     _maybe_write(result.similarities, cfg.out_dir, name="bgc_similarities")
@@ -230,6 +229,31 @@ def summarize_bgc_matches(matches: pd.DataFrame, query_ids: list[str]) -> pd.Dat
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def read_links(links: Path, compounds: Path | None = None) -> pd.DataFrame:
+    """The links of library spectra to MIBiG BGCs: ``spectrum_idx``, ``bgc_id`` and ``bgc_compound``
+    (the compound's name, if known), then ``mibig_compound_id``, ``same_inchikey14`` and the
+    Tanimoto column (e.g. ``tanimoto_morgan2_count``), if the links have them.
+
+    Links of a MIBiG-Spectra-Lib release name only the MIBiG compound (``mibig_compound_id``);
+    its BGC and name come from ``compounds``, the release's MIBiG compound list. Links that
+    have a ``bgc_id`` column themselves need no compound list.
+    """
+    df = pd.read_csv(links, sep="\t" if links.suffix.lower() == ".tsv" else ",")
+    if "bgc_id" not in df.columns:
+        if compounds is None:
+            raise ValueError(f"{links.name} has no bgc_id: give the MIBiG compound list its mibig_compound_id refers to")
+        names = pd.read_csv(compounds, sep="\t" if compounds.suffix.lower() == ".tsv" else ",", dtype=str,
+                            keep_default_na=False, usecols=["mibig_compound_id", "mibig_acc", "compound_name"])
+        df = df.merge(names.rename(columns={"mibig_acc": "bgc_id", "compound_name": "bgc_compound"}),
+                      on="mibig_compound_id", how="left")
+        unknown = df["bgc_id"].isna()
+        if unknown.any():
+            raise ValueError(f"{int(unknown.sum())} links in {links.name} refer to compounds not in {compounds.name}, "
+                             f"e.g. {df.loc[unknown, 'mibig_compound_id'].iloc[0]}: is it the compound list of their release?")
+    info = [c for c in ("mibig_compound_id", "same_inchikey14") if c in df.columns]
+    tanimoto = [c for c in df.columns if c.startswith("tanimoto")]
+    return df[[c for c in ("spectrum_idx", "bgc_id", "bgc_compound") if c in df.columns] + info + tanimoto]
 # src/mibig_finder/services.py
 
 import pandas as pd

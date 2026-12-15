@@ -1,8 +1,9 @@
 # mibigxfinder/download.py
 """Download the MIBIGxFinder data release into a local data folder.
 
-The release (one Zenodo record) holds everything MIBIGxFinder needs: a copy of a MIBiG-Spectra-Lib release (the spectral library), the
-MIBiG BGC reference table and the Pfam it was built with. ``files`` in its
+The release (one Zenodo record) holds everything MIBIGxFinder needs: a copy of a
+MIBiG-Spectra-Lib release (the spectral library, with the MIBiG compound list its links
+refer to), the MIBiG BGC reference table and the Pfam it was built with. ``files`` in its
 ``manifest.json`` map each file's path in the data folder to its name in the record,
 sha256 and size; Pfam is gzipped and unpacked while downloading. Every file is checked
 against its sha256 before it is saved. Pfam is then pressed for hmmsearch, as BiG-SCAPE
@@ -23,21 +24,24 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
-from mibigxfinder.schemas import check_links, check_spectra, release_manifest
+from mibigxfinder.schemas import check_compounds, check_links, check_spectra, release_manifest
 
 DATA_URL = ""   # TODO: the published release, e.g. https://zenodo.org/records/<id>/files
 DATA_DIR = Path(__file__).resolve().parent / "data"   # in the installed package (with `pip install -e .`: the clone's mibigxfinder/data)
-DEFAULT_LIBRARY = "golden"
+DEFAULT_LIBRARY = "golden"   # a library's name or kind (golden or copper)
 _CHUNK = 1 << 20
 _PRESSED = (".h3f", ".h3i", ".h3m", ".h3p")   # what hmmpress writes; BiG-SCAPE checks for all four
 
 
 def data_files(data_dir: str | Path = DATA_DIR, library: str = DEFAULT_LIBRARY) -> dict[str, Path]:
-    """Paths of the downloaded data: ``spectra`` and ``links`` of ``library``, ``reference`` and ``pfam``.
+    """Paths of the downloaded data: ``spectra`` and ``links`` of ``library``, ``compounds`` (the
+    MIBiG compound list those links refer to), ``reference`` and ``pfam``.
 
-    Read from the ``manifest.json`` that ``download_data`` saves in ``data_dir``. Checks
-    that this version can read that release, and the format of the library's spectra
-    and links (headers only, so this is quick); raises FormatError if not.
+    ``library`` is a library's name (e.g. casmi_golden) or its kind (golden or copper), if
+    only one library is of that kind. Read from the ``manifest.json`` that ``download_data``
+    saves in ``data_dir``. Checks that this version can read that release, and the format
+    of the library's spectra and links and of the compounds (headers only, so this is
+    quick); raises FormatError if not.
     """
     data_dir = Path(data_dir)
     manifest = data_dir / "manifest.json"
@@ -45,11 +49,11 @@ def data_files(data_dir: str | Path = DATA_DIR, library: str = DEFAULT_LIBRARY) 
         raise FileNotFoundError(f"no downloaded data in {data_dir}/ (no manifest.json): run `mibigxfinder download` first")
     m = release_manifest(json.loads(manifest.read_text()), source=str(manifest))
     libraries = m.library.libraries
-    if library not in libraries:
-        raise ValueError(f"no library {library!r} in {data_dir}/; choose from: {', '.join(libraries)}")
+    chosen = libraries[_library_name(libraries, library, data_dir)]
     files = {
-        "spectra": data_dir / libraries[library].spectra,
-        "links": data_dir / libraries[library].links,
+        "spectra": data_dir / chosen.spectra,
+        "links": data_dir / chosen.links,
+        "compounds": data_dir / m.library.mibig_compounds,
         "reference": data_dir / m.bgc_reference,
         "pfam": data_dir / m.pfam,
     }
@@ -58,7 +62,22 @@ def data_files(data_dir: str | Path = DATA_DIR, library: str = DEFAULT_LIBRARY) 
         raise FileNotFoundError(f"missing in the downloaded data: {', '.join(missing)}; run `mibigxfinder download` again")
     check_spectra(files["spectra"])
     check_links(files["links"])
+    check_compounds(files["compounds"])
     return files
+
+
+def _library_name(libraries: dict, library: str, data_dir: Path) -> str:
+    """The library called ``library``, or else the only one of that kind (golden finds casmi_golden)."""
+    if library in libraries:
+        return library
+    of_kind = [name for name, lib in libraries.items() if lib.kind == library]
+    if len(of_kind) == 1:
+        return of_kind[0]
+    if of_kind:
+        raise ValueError(f"{len(of_kind)} libraries in {data_dir}/ are {library}: choose one of {', '.join(of_kind)}")
+    kinds = [k for k in dict.fromkeys(lib.kind for lib in libraries.values() if lib.kind)
+             if sum(lib.kind == k for lib in libraries.values()) == 1]
+    raise ValueError(f"no library {library!r} in {data_dir}/; choose from: {', '.join([*kinds, *libraries])}")
 
 
 def download_data(data_dir: str | Path = DATA_DIR, url: str = DATA_URL, token: str | None = None) -> dict:

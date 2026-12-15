@@ -1,5 +1,6 @@
 # │   ├── cli.py                 # Typer: spectra | structure | bgc | db
 """mibigxfinder/cli.py"""
+import warnings
 import typer
 from pathlib import Path
 from typing import Optional
@@ -7,6 +8,17 @@ from typing import Optional
 from mibigxfinder.download import DATA_DIR, DEFAULT_LIBRARY
 
 app = typer.Typer(help="MIBiG-Finder: match spectra and structures against a MIBiG-linked library.")
+
+
+def _show_warning(message, category, filename, lineno, file=None, line=None):
+    """Print a warning as one line, without the file, line number and source line Python adds."""
+    typer.echo(f"warning: {message}", err=True)
+
+
+@app.callback()
+def _main() -> None:
+    # for every command; code that calls the searches directly still gets Python warnings
+    warnings.showwarning = _show_warning
 
 
 def _config(config_cls, **kwargs):
@@ -27,7 +39,8 @@ def _config(config_cls, **kwargs):
 def spectra(
     query: Path = typer.Argument(..., help="Query MGF or Parquet file"),
     database: Optional[Path] = typer.Argument(None, help="Reference library MGF or Parquet file (default: the downloaded library, see --library)"),
-    bgc_links: Optional[Path] = typer.Argument(None, help="BGC links CSV/TSV (spectrum_idx,bgc_id,bgc_compound) of that library; give it with DATABASE"),
+    bgc_links: Optional[Path] = typer.Argument(None, help="Links CSV/TSV of that library (spectrum_idx and mibig_compound_id, or spectrum_idx,bgc_id,bgc_compound); give it with DATABASE"),
+    compounds: Optional[Path] = typer.Option(None, help="MIBiG compound list the links' mibig_compound_id refers to (default: the downloaded one; not needed for links with a bgc_id column)"),
     library: str = typer.Option(DEFAULT_LIBRARY, help="Downloaded library to use without DATABASE and BGC_LINKS: golden or copper"),
     data_dir: Path = typer.Option(DATA_DIR, help="Folder `mibigxfinder download` saved the data to (default: the data folder inside the mibigxfinder package)"),
     similarity: str = typer.Option("modified_cosine", help="Similarity function: modified_cosine or cosine"),
@@ -45,6 +58,7 @@ def spectra(
         query=query,
         database=database,
         bgc_links=bgc_links,
+        compounds=compounds,
         library=library,
         data_dir=data_dir,
         similarity=similarity,
@@ -85,7 +99,8 @@ def structure(
 def bgc(
     query: list[Path] = typer.Argument(..., help="Query antiSMASH region .gbk files, or folders of them such as an antiSMASH output folder"),
     reference: Optional[Path] = typer.Option(None, help="BGC reference table (default: the downloaded one; see build-reference)"),
-    bgc_links: Optional[Path] = typer.Option(None, "--links", help="BGC links CSV/TSV (spectrum_idx,bgc_id,...) (default: the downloaded library's, see --library)"),
+    bgc_links: Optional[Path] = typer.Option(None, "--links", help="Links CSV/TSV (spectrum_idx and mibig_compound_id or bgc_id) (default: the downloaded library's, see --library)"),
+    compounds: Optional[Path] = typer.Option(None, help="MIBiG compound list the links' mibig_compound_id refers to (default: the downloaded one; not needed for links with a bgc_id column)"),
     pfam: Optional[Path] = typer.Option(None, help="Pfam-A.hmm the reference was built with (default: the downloaded one)"),
     library: str = typer.Option(DEFAULT_LIBRARY, help="Downloaded library whose links to use without --links: golden or copper"),
     data_dir: Path = typer.Option(DATA_DIR, help="Folder `mibigxfinder download` saved the data to (default: the data folder inside the mibigxfinder package)"),
@@ -103,6 +118,7 @@ def bgc(
         query=query,
         reference=reference,
         bgc_links=bgc_links,
+        compounds=compounds,
         pfam=pfam,
         library=library,
         data_dir=data_dir,
