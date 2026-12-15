@@ -4,9 +4,10 @@
 The release is everything MIBIGxFinder needs in one place, so ``mibigxfinder download``
 fetches it from a single record:
 
-- a copy of a MIBiG-Spectra-Lib release (the spectral library: spectra and their links
-  to MIBiG BGCs), read from a local folder as that repo's scripts/make_release.py writes
-  it (or as downloaded from its Zenodo record) and checked against its own manifest;
+- a copy of a MIBiG-Spectra-Lib release (the spectral library: spectra, their links to
+  MIBiG compounds and the MIBiG compound list, which gives each compound's BGC and name),
+  read from a local folder as that repo's scripts/make_release.py writes it (or as
+  downloaded from its Zenodo record) and checked against its own manifest;
 - the MIBiG BGC reference table (see ``mibigxfinder build-reference``);
 - the Pfam the BGC reference was built with, gzipped, checked against the reference.
 
@@ -18,6 +19,7 @@ folder to one Zenodo record.
     python scripts/make_release.py 1 --library ../MIBiG-Spectra-Lib/release/1 --check-only
 
 The files that go into a release are set below; edit them for a new release (e.g. MIBiG 5.0).
+Each file keeps its path in --data-dir in the user's data folder after download.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from pathlib import Path
 import pandas as pd
 
 from mibigxfinder.schemas import (
-    RELEASE_FORMAT, FormatError, check_links, check_spectra, library_manifest, release_manifest,
+    RELEASE_FORMAT, FormatError, check_compounds, check_links, check_spectra, library_manifest, release_manifest,
 )
 
 MIBIG_VERSION = "4.0"
@@ -99,6 +101,16 @@ def make_release(
         elif _sha256(path) != (entry["sha256"], entry["bytes"]):
             problems.append(f"library: {entry['name']} differs from its manifest (changed after the release?)")
 
+    compounds = library_dir / lib["mibig_compounds"]   # gives each linked compound's BGC and name
+    bgc_of = pd.Series(dtype=str)
+    if compounds.exists():   # else reported above
+        try:
+            check_compounds(compounds, full=True)
+            bgc_of = pd.read_csv(compounds, sep="\t" if compounds.suffix.lower() == ".tsv" else ",", dtype=str,
+                                 keep_default_na=False).set_index("mibig_compound_id")["mibig_acc"]
+        except FormatError as e:
+            problems.append(f"library compounds: {e}")
+
     libraries, summary = {}, []
     for name, info in lib["libraries"].items():
         spectra, links = library_dir / info["spectra"], library_dir / info["links"]
@@ -110,8 +122,13 @@ def make_release(
         except FormatError as e:
             problems.append(f"library {name}: {e}")
             continue
-        df = pd.read_csv(links, sep="\t" if links.suffix.lower() == ".tsv" else ",", usecols=["bgc_id"])
-        bgcs = set(df["bgc_id"])
+        df = pd.read_csv(links, sep="\t" if links.suffix.lower() == ".tsv" else ",", usecols=["mibig_compound_id"])
+        unknown = sorted(set(df["mibig_compound_id"]) - set(bgc_of.index))
+        if unknown:
+            problems.append(f"library {name}: {len(unknown):,} mibig_compound_id of its links are not in "
+                            f"{compounds.name}, e.g. {unknown[:3]}")
+            continue
+        bgcs = set(bgc_of[df["mibig_compound_id"].unique()])
         libraries[name] = {
             **info,
             "spectra": f"{LIBRARY_DIR}/{info['spectra']}",
@@ -183,6 +200,8 @@ def make_release(
             "commit": lib.get("commit"),
             "uncommitted_changes": lib.get("uncommitted_changes"),
             "mibig_version": lib.get("mibig_version"),
+            "mibig_compounds": f"{LIBRARY_DIR}/{lib['mibig_compounds']}",
+            "links": lib.get("links"),   # how the links were made: fingerprint, Tanimoto column, cutoff
             "libraries": libraries,
         },
         "files": files,

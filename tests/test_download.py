@@ -18,7 +18,7 @@ PFAM_TEXT = (Path(__file__).parent / "fixtures" / "pfam_small.hmm").read_text() 
 PRESSED = ["pfam/Pfam-A.hmm.h3f", "pfam/Pfam-A.hmm.h3i", "pfam/Pfam-A.hmm.h3m", "pfam/Pfam-A.hmm.h3p"]
 DOWNLOADED = sorted([
     "bgc_reference/mibig_4.0.json", "bgc_reference/mibig_4.0.parquet",
-    "library/casmi_golden.parquet", "library/casmi_golden_links.tsv",
+    "library/casmi_golden.parquet", "library/casmi_golden_links.tsv", "library/mibig_5.0_compounds.tsv",
     "manifest.json", "pfam/Pfam-A.hmm", *PRESSED,
 ])
 
@@ -37,13 +37,16 @@ def release(tmp_path):
     out = tmp_path / "release"
     out.mkdir()
     pd.DataFrame({"spectrum_idx": ["s1"], "precursor_mz": [100.0]}).to_parquet(out / "casmi_golden.parquet")
-    pd.DataFrame({"spectrum_idx": ["s1"], "bgc_id": ["BGC1"], "bgc_compound": ["a"], "tanimoto": [1.0]}).to_csv(
-        out / "casmi_golden_links.tsv", sep="\t", index=False
-    )
+    pd.DataFrame({"spectrum_idx": [1], "mibig_compound_id": ["BGC0000001_1"], "same_inchikey14": [True],
+                  "tanimoto_morgan2_count": [1.0]}).to_csv(out / "casmi_golden_links.tsv", sep="\t", index=False)
     pfam = PFAM_TEXT.encode()
     pd.DataFrame({"bgc_id": ["BGC1"]}).to_parquet(out / "mibig_4.0.parquet")
     (out / "mibig_4.0.json").write_text(json.dumps({"mibig_version": "4.0", "pfam_sha256": hashlib.sha256(pfam).hexdigest()}))
     (out / "Pfam-A.hmm.gz").write_bytes(gzip.compress(pfam))
+    (out / "mibig_5.0_compounds.tsv").write_text(
+        "mibig_acc\tmibig_compound_id\tcompound_name\tsmiles\tinchikey\n"
+        "BGC0000001\tBGC0000001_1\ta\tCCO\tLFQSCWFLJHTTHZ-UHFFFAOYSA-N\n"
+    )
 
     def entry(name):
         return {"name": name, "sha256": _sha(out / name), "bytes": (out / name).stat().st_size}
@@ -53,6 +56,7 @@ def release(tmp_path):
         "bgc_reference/mibig_4.0.json": entry("mibig_4.0.json"),
         "library/casmi_golden.parquet": entry("casmi_golden.parquet"),
         "library/casmi_golden_links.tsv": entry("casmi_golden_links.tsv"),
+        "library/mibig_5.0_compounds.tsv": entry("mibig_5.0_compounds.tsv"),
         "pfam/Pfam-A.hmm": {   # gzipped in the release: sha256 and size of the unpacked file
             "name": "Pfam-A.hmm.gz", "gzip": True,
             "sha256": hashlib.sha256(pfam).hexdigest(), "bytes": len(pfam),
@@ -60,11 +64,13 @@ def release(tmp_path):
         },
     }
     (out / "manifest.json").write_text(json.dumps({
-        "name": "MIBIGxFinder", "format": 1, "release": "1", "mibig_version": "4.0", "pfam_release": "39.0",
+        "name": "MIBIGxFinder", "format": 2, "release": "1", "mibig_version": "4.0", "pfam_release": "39.0",
         "bgc_reference": "bgc_reference/mibig_4.0.parquet", "pfam": "pfam/Pfam-A.hmm",
         "library": {
-            "name": "MIBiG-Spectra-Lib", "release": "1", "doi": "10.5281/zenodo.123", "mibig_version": "5.0rc1",
-            "libraries": {"golden": {"spectra": "library/casmi_golden.parquet", "links": "library/casmi_golden_links.tsv"}},
+            "name": "MIBiG-Spectra-Lib", "release": "1", "doi": "10.5281/zenodo.123", "mibig_version": "5.0",
+            "mibig_compounds": "library/mibig_5.0_compounds.tsv",
+            "libraries": {"casmi_golden": {"kind": "golden", "spectra": "library/casmi_golden.parquet",
+                                           "links": "library/casmi_golden_links.tsv"}},
         },
         "files": files,
     }))
@@ -181,9 +187,9 @@ def test_token_is_only_sent_to_zenodo():
 
 def test_release_in_a_newer_format_is_not_downloaded(release, tmp_path):
     manifest = json.loads((release / "manifest.json").read_text())
-    (release / "manifest.json").write_text(json.dumps({**manifest, "format": 2}))
+    (release / "manifest.json").write_text(json.dumps({**manifest, "format": 3}))
     data = tmp_path / "data"
-    with pytest.raises(ValueError, match="data release format 2; .* reads format 1, so update mibigxfinder"):
+    with pytest.raises(ValueError, match="data release format 3; .* reads format 2, so update mibigxfinder"):
         download_data(data, release.as_uri())
     assert not data.exists()                                # stopped before downloading anything
 
@@ -199,6 +205,6 @@ def test_download_command(release, tmp_path):
         app, ["download", "--data-dir", str(data), "--url", release.as_uri(), "--token", "secret"]
     )   # the token is accepted, and not sent to a file:// URL
     assert result.exit_code == 0, result.output
-    assert "MIBiG-Spectra-Lib release 1 (MIBiG 5.0rc1, doi:10.5281/zenodo.123), libraries: golden" in result.output
+    assert "MIBiG-Spectra-Lib release 1 (MIBiG 5.0, doi:10.5281/zenodo.123), libraries: casmi_golden" in result.output
     assert "Pfam 39.0" in result.output
     assert _files(data) == DOWNLOADED

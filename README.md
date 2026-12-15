@@ -9,7 +9,7 @@ conda activate mibigxfinder
 
 ### Download the data
 
-Download everything MIBIGxFinder needs: the spectral library (a copy of a [MIBiG-Spectra-Lib](https://github.com/vdhooftcompmet/MIBiG-Spectra-Lib) release), the MIBiG BGC reference and the Pfam release it was built with:
+Download everything MIBIGxFinder needs: the spectral library (a copy of a [MIBiG-Spectra-Lib](https://github.com/vdhooftcompmet/MIBiG-Spectra-Lib) release, with the MIBiG compound list its links refer to), the MIBiG BGC reference and the Pfam release it was built with:
 
 ```bash
 mibigxfinder download
@@ -61,12 +61,13 @@ Positional arguments:
 |---|---|
 | `query` | Query spectra — `.mgf` or `.parquet` |
 | `database` | Reference library spectra — `.mgf` or `.parquet` (default: the downloaded library, see `--library`) |
-| `bgc_links` | CSV/TSV mapping `spectrum_idx,bgc_id,bgc_compound` (one row per library-spectrum / BGC pair; same spectrum may appear multiple times). Give it together with `database` |
+| `bgc_links` | Links of the library spectra to MIBiG compounds or BGCs, CSV/TSV (see [Links file format](#links-file-format)). Give it together with `database` |
 
 Options:
 | flag | default | description |
 |---|---|---|
-| `--library` | `golden` | Downloaded library to use without `database` and `bgc_links`: `golden` (spectra of MIBiG compounds) or `copper` (also similar compounds, Tanimoto ≥ 0.5) |
+| `--library` | `golden` | Downloaded library to use without `database` and `bgc_links`: `golden` (spectra of MIBiG compounds: the same InChIKey14) or `copper` (also similar compounds: Tanimoto ≥ 0.5), or a library's name such as `casmi_golden` |
+| `--compounds` | the downloaded one | MIBiG compound list the links' `mibig_compound_id` refers to; not needed for links with a `bgc_id` column |
 | `--data-dir` | the package's `data` folder | Folder `mibigxfinder download` saved the data to |
 | `--similarity` | `modified_cosine` | `modified_cosine` or `cosine` |
 | `--tolerance` | `0.02` | Fragment peak tolerance (Da) |
@@ -74,7 +75,7 @@ Options:
 | `--threshold` | `0.7` | Minimum similarity to keep |
 | `--out-dir` | `./out` | Where to write `spectra_matches.csv` / `.parquet` |
 
-Output columns: `feature_id, library_id, bgc_id, inchikey, similarity, matched_peaks, rank`. Rank is re-numbered after the BGC join, so a library hit with N BGCs produces N rows ranked 1..N for that query.
+Output columns: `feature_id, library_id, bgc_id, bgc_compound`, then `mibig_compound_id, same_inchikey14` and the Tanimoto column (e.g. `tanimoto_morgan2_count`) if the links have them, then `inchikey, spectral similarity, matched_peaks, rank`. `same_inchikey14` says whether the library spectrum is of the MIBiG compound itself or of a similar one. Rank is re-numbered after the BGC join, so a library hit with N BGCs produces N rows ranked 1..N for that query.
 
 ### Structure search
 
@@ -114,9 +115,10 @@ Options:
 | flag | default | description |
 |---|---|---|
 | `--reference` | the downloaded one | BGC reference table (see `build-reference`) |
-| `--links` | the downloaded library's | BGC-links CSV/TSV (see below) |
+| `--links` | the downloaded library's | Links CSV/TSV (see [Links file format](#links-file-format)) |
+| `--compounds` | the downloaded one | MIBiG compound list the links' `mibig_compound_id` refers to; not needed for links with a `bgc_id` column |
 | `--pfam` | the downloaded one | Pfam file the reference was built with; checked against the reference's `.json` manifest |
-| `--library` | `golden` | Downloaded library whose links to use without `--links`: `golden` or `copper` |
+| `--library` | `golden` | Downloaded library whose links to use without `--links`: `golden` or `copper`, or a library's name such as `casmi_golden` |
 | `--data-dir` | the package's `data` folder | Folder `mibigxfinder download` saved the data to |
 | `--max-distance` | `0.3` | Keep MIBiG BGCs with a BiG-SCAPE distance below this, in all output files. The default is BiG-SCAPE's default family cutoff (`--gcf-cutoffs`); `1.0` keeps every MIBiG BGC with a shared domain |
 | `--top-n` | all | Per query, only take the spectra of the N closest MIBiG BGCs with spectra into `bgc_matches`. Without it, every MIBiG BGC below `--max-distance` with spectra is used |
@@ -128,10 +130,10 @@ Output files, each as `.csv` and `.parquet`:
 | file | one row per | columns |
 |---|---|---|
 | `bgc_similarities` | query and MIBiG BGC below `--max-distance`, closest first | `query_id, bgc_id, distance, jaccard, adjacency, dss, mibig_rank` |
-| `bgc_matches` | query, MIBiG BGC and linked spectrum, for the MIBiG BGCs below `--max-distance` with spectra (only the `--top-n` closest if given) | `query_id, bgc_id, distance, mibig_rank, spectrum_idx`, and `tanimoto` if the links file has it |
+| `bgc_matches` | query, MIBiG BGC and linked spectrum, for the MIBiG BGCs below `--max-distance` with spectra (only the `--top-n` closest if given) | `query_id, bgc_id, distance, mibig_rank, spectrum_idx`, then `mibig_compound_id, same_inchikey14` and the Tanimoto column if the links have them |
 | `bgc_summary` | query (also printed in the terminal) | `query_id, closest_bgc, distance, mibig_rank, compound, n_bgcs, n_spectra` |
 
-`mibig_rank` is the rank among all MIBiG BGCs, so in `bgc_matches` rank 3 means two closer MIBiG BGCs have no spectra (they are still in `bgc_similarities`). In `bgc_summary`, `closest_bgc` is the closest MIBiG BGC with spectra, `compound` its compound (only if the links file has `bgc_compound`; "(+n)" for more), and `n_bgcs` / `n_spectra` count what went into `bgc_matches`.
+`mibig_rank` is the rank among all MIBiG BGCs, so in `bgc_matches` rank 3 means two closer MIBiG BGCs have no spectra (they are still in `bgc_similarities`). In `bgc_summary`, `closest_bgc` is the closest MIBiG BGC with spectra, `compound` its compound (if known: from the compound list, or the links' `bgc_compound`; "(+n)" for more), and `n_bgcs` / `n_spectra` count what went into `bgc_matches`.
 
 ### Pfam database
 
@@ -155,13 +157,18 @@ mibigxfinder build-reference --mibig-version 5.0 --cores 4
 
 Without `--gbk-dir`, the antiSMASH-processed MIBiG release is downloaded from https://dl.secondarymetabolites.org/mibig/ into `data/bgc_reference/MIBiG/` (MIBiG 5.0 is not available there yet; until then use `--mibig-version 4.0` or pass your own files with `--gbk-dir`). Writes `data/bgc_reference/mibig_5.0.parquet` (one row per gene and Pfam domain) and `mibig_5.0.json` (MIBiG version, Pfam checksum, BiG-SCAPE version and settings). Expect roughly an hour on one core for MIBiG 4.0's ~2,600 BGCs.
 
-### BGC-links file format
+### Links file format
 
-Plain CSV, at least these two columns (other columns are ignored):
-```csv
-spectrum_idx,bgc_id,tanimoto
-7,BGC0001082,1.0
-7,BGC0003163,0.5
-11,BGC0002033,0.7
+The links of the downloaded library are those of its MIBiG-Spectra-Lib release: one row per library spectrum and MIBiG compound, tab-separated, with the compound's ID, whether it is the same compound (the same first InChIKey block) and their Tanimoto similarity:
+```tsv
+spectrum_idx	mibig_compound_id	same_inchikey14	tanimoto_morgan2_count
+7	BGC0001082_1	True	1.0
+7	BGC0003163_2	False	0.5
 ```
-`spectrum_idx` must match the library spectra's `SPECTRUM_IDX` (or `SPECTRUM_ID`) metadata.
+Each compound's BGC (`mibig_acc`) and name (`compound_name`) come from the release's MIBiG compound list (`--compounds`). Your own links can instead name the BGCs directly; then no compound list is needed:
+```csv
+spectrum_idx,bgc_id,bgc_compound,tanimoto
+7,BGC0001082,compound A,1.0
+11,BGC0002033,compound B,0.7
+```
+`spectrum_idx` must match the library spectra's `SPECTRUM_IDX` (or `SPECTRUM_ID`) metadata. Other columns are ignored, except those starting with `tanimoto`, which go into the output.
