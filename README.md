@@ -1,7 +1,7 @@
 ## Install
 
 ```bash
-git clone https://github.com/rtlortega/MIBIGxFinder.git
+git clone https://github.com/vdhooftcompmet/MIBIGxFinder.git
 cd MIBIGxFinder
 conda env create -f environment.yml
 conda activate mibigxfinder
