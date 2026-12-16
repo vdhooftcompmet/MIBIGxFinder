@@ -80,7 +80,7 @@ def score(
     """Return a matchms Scores object. Iterate for (query, ref, (score, n_matches))."""
     if similarity not in similarity_funcs:
         raise ValueError(
-            f"unknown similarity: {similarity!r}. choose from {list(SIMILARITY_FUNCS)}"
+            f"unknown similarity: {similarity!r}. choose from {list(similarity_funcs)}"
         )
     sim = similarity_funcs[similarity](tolerance=tolerance)
     return calculate_scores(references, queries, similarity_function=sim)
