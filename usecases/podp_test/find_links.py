@@ -17,6 +17,7 @@ COLUMNS = [
     "MS2_URL",
     "MS2_scan",
     "link",
+    "network_nodes_URL",
 ]
 
 
@@ -51,5 +52,6 @@ def extract_rows_bgc_smiles(json_path: Path) -> list[dict]:
             "MS2_URL": entry.get("MS2_URL", ""),
             "MS2_scan": entry.get("MS2_scan", ""),
             "link": entry.get("link", ""),
+            "network_nodes_URL": entry.get("network_nodes_URL", ""),
         })
     return rows

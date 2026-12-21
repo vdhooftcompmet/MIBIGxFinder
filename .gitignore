@@ -3,6 +3,7 @@ usecases/podp_test/podp_out*
 usecases/podp_test/*.tsv
 usecases/podp_test/*.mgf
 usecases/podp_test/usi_cache/*
+usecases/podp_test/gnps_cache/*
 tests/finder_out/*
 .DS_Store
 # Byte-compiled / optimized / DLL files
