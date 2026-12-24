@@ -69,6 +69,7 @@ class SpectraSearchConfig(BaseModel):
     similarity: Literal["modified_cosine", "cosine_flash"] = "modified_cosine"
     top_n: int = 2
     sim_threshold: float = 0.7
+    min_matched_peaks: int = 6
     clean: bool = False
     out_dir: Path = Path("./out")
 
@@ -101,6 +102,13 @@ class SpectraSearchConfig(BaseModel):
     def _threshold_range(cls, v: float) -> float:
         if not (0 <= v <= 1):
             raise ValueError("sim_threshold must be in [0, 1]")
+        return v
+
+    @field_validator("min_matched_peaks")
+    @classmethod
+    def _min_peaks_nonneg(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("min_matched_peaks can't be negative")
         return v
 
     @field_validator("bgc_links", "compounds")
