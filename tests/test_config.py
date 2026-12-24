@@ -154,6 +154,13 @@ def test_spectra_search_takes_spectra_and_links_of_one_library(downloaded, tmp_p
         SpectraSearchConfig(query=query, database=own, data_dir=downloaded)
 
 
+def test_min_matched_peaks_cannot_be_negative(downloaded, tmp_path):
+    query = tmp_path / "query.mgf"
+    query.touch()
+    with pytest.raises(ValidationError, match="min_matched_peaks can't be negative"):
+        SpectraSearchConfig(query=query, data_dir=downloaded, min_matched_peaks=-1)
+
+
 def test_without_downloaded_data_the_error_says_what_to_do(gbk, tmp_path):
     with pytest.raises(ValidationError, match=r"run `mibigxfinder download` first, or give reference, bgc_links, pfam"):
         BgcSearchConfig(query=[gbk], data_dir=tmp_path / "empty")

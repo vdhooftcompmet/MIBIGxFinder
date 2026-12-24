@@ -44,6 +44,7 @@ def spectra(
     library: str = typer.Option(DEFAULT_LIBRARY, help="Downloaded library to use without DATABASE and BGC_LINKS: golden or copper"),
     data_dir: Path = typer.Option(DATA_DIR, help="Folder `mibigxfinder download` saved the data to (default: the data folder inside the mibigxfinder package)"),
     similarity: str = typer.Option("modified_cosine", help="Similarity function: modified_cosine or cosine"),
+    min_matched_peaks: int = typer.Option(6, "--min-matched-peaks", help="Drop matches with fewer than this many matched peaks"),
     tolerance: float = typer.Option(0.02, help="Fragment peak tolerance (Da)"),
     top_n: int = typer.Option(2, help="Top-N matches per query"),
     threshold: float = typer.Option(0.7, help="Minimum similarity score"),
@@ -65,6 +66,7 @@ def spectra(
         tolerance=tolerance,
         top_n=top_n,
         sim_threshold=threshold,
+        min_matched_peaks=min_matched_peaks,
         out_dir=out_dir,
     )
     df = search_spectra(cfg)

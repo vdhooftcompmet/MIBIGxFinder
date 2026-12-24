@@ -50,7 +50,12 @@ def search_spectra(cfg: SpectraSearchConfig) -> pd.DataFrame:
         for ref_idx in order:
             score_val = float(col[ref_idx])
             if score_val < cfg.sim_threshold:
-                break
+                break                                   # sorted by score → nothing better remains
+
+            n_peaks = int(match_arr[ref_idx, i])
+            if n_peaks < cfg.min_matched_peaks:
+                continue                                # too few shared peaks: skip, but keep scanning
+
             kept += 1
             ref = references[ref_idx]
             rows.append({
@@ -58,8 +63,8 @@ def search_spectra(cfg: SpectraSearchConfig) -> pd.DataFrame:
                 "library_id": ref.metadata.get("spectrum_id") or ref.metadata.get("spectrum_idx"),
                 "inchikey": ref.metadata.get("inchikey"),
                 "spectral_similarity": score_val,
-                "matched_peaks": int(match_arr[ref_idx, i]),
-                "rank": kept,                       # of this library spectrum among the query's matches
+                "matched_peaks": n_peaks,
+                "rank": kept,
             })
             if kept >= cfg.top_n:
                 break
@@ -75,7 +80,8 @@ def search_spectra(cfg: SpectraSearchConfig) -> pd.DataFrame:
     # no query matched above the threshold
     if df.empty:
         warnings.warn(
-            f"no matches above sim_threshold={cfg.sim_threshold} for any of "
+            f"no matches above sim_threshold={cfg.sim_threshold} with at least "
+            f"{cfg.min_matched_peaks} matched peaks for any of "
             f"{len(queries)} query spectra (clean={cfg.clean})"
         )
         df = pd.DataFrame(columns=out_columns)
